@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from docnano.core import DocNano
+from docnano.core import DocNano, ensure_model
 
 logger = logging.getLogger("docnano.server")
 
@@ -110,6 +110,7 @@ def main() -> None:
     parser.add_argument("-p", "--port", type=int, default=DEFAULT_PORT, help="Port (default: 8501)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    ensure_model()
     print(f"DocNano UI: http://{HOST}:{args.port}/")
     uvicorn.run(create_app(), host=HOST, port=args.port, log_level="info")
 
