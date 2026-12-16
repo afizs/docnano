@@ -32,6 +32,20 @@ class ParseItem(TypedDict):
     error: str | None
 
 
+@functools.cache
+def ensure_model() -> str:
+    """Install the OCRia-nano model if missing, at most once per process.
+
+    ``models.pull`` re-downloads on every call; repeating it while any process has the
+    model loaded fails on Windows (locked files) and leaves the install incomplete.
+    After upgrading liteparse, run ``models.pull("ocria-nano")`` to refresh the model.
+    """
+    for model in models.list():
+        if model.name == "ocria-nano" and model.complete:
+            return model.path
+    return models.pull("ocria-nano")
+
+
 class DocNano:
     """Core parser wrapper utilizing LiteParse and OCRia-nano-1.5."""
 
@@ -44,7 +58,7 @@ class DocNano:
     ):
         if workers < 1:
             raise ValueError("workers must be at least 1")
-        models.pull("ocria-nano")
+        ensure_model()
         self.output_format = output_format
         self.extract_blocks = extract_blocks
         self.extract_images = extract_images

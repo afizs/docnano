@@ -16,7 +16,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from docnano.core import ALLOWED_SUFFIXES, DocNano, available_cpus, resolve_workers
+
+from docnano.core import ALLOWED_SUFFIXES, DocNano, available_cpus, resolve_workers, ensure_model
 from docnano.store import clear_documents, get_document, init_db, list_documents, save_document
 
 logger = logging.getLogger("docnano.server")
@@ -239,6 +240,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
+    ensure_model()
     workers = resolve_workers(args.workers)
     print(f"DocNano UI: http://{HOST}:{args.port}/")
     print(f"Micro-batch size: {workers} ({available_cpus()} CPUs)")
