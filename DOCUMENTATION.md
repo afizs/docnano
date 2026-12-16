@@ -12,8 +12,8 @@ DocNano exposes the engine through three interfaces:
 | Interface | Entry point | Purpose |
 |---|---|---|
 | Python API | `docnano.DocNano`, `docnano.parse_document` | Use from your own code |
-| Command line | `docnano` (`docnano.cli:main`) | Parse a file from the terminal |
-| Web UI | `docnano-ui` (`docnano.server:main`) + the `ui/` site's `/app` page | Upload a file and view, copy or download the result in a browser |
+| Command line | `docnano` (`docnano.cli:main`) | Parse a file or a folder from the terminal |
+| Web UI | `docnano-ui` (`docnano.server:main`) + the `ui/` site's `/parser` and `/dashboard` pages | Add files or several folders, watch folder color and file progress, and review stored parses on the dashboard |
 
 Claimed features (from the README): 100% local and private, learned layout and table recovery, and multilingual OCR (Latin, CJK, RTL, and other scripts).
 
@@ -36,12 +36,12 @@ docnano/
 ├── samples/
 │   ├── attention_is_all_you_need.pdf   # Multi-page academic paper (layout/table test)
 │   └── sample_invoice.pdf              # Invoice (table/structured data test)
-├── ui/                     # Next.js static site (docs, playground, /app parser page)
+├── ui/                     # Next.js static site (docs, overview, /parser studio, /dashboard; /app serves the same studio)
 │   └── dist/               # Static export served by docnano-ui (created by `pnpm build`)
 └── src/docnano/
     ├── __init__.py         # Public API exports, __version__
-    ├── core.py             # DocNano class and parse_document() helper
-    ├── cli.py              # argparse command-line interface
+    ├── core.py             # DocNano class, parse_document(), and parse_paths() for files or folders
+    ├── cli.py              # argparse command-line interface for a file or a folder
     └── server.py           # Local Starlette server: POST /api/parse + static ui/dist
 ```
 
@@ -76,14 +76,15 @@ Transitive dependencies in the lockfile include numpy, pandas, pyarrow, pillow, 
 ### 4.1 Command line
 
 ```bash
-uv run docnano <file> [-f {markdown,json,text}] [-o OUTPUT]
+uv run docnano <file-or-folder> [-f {markdown,json,text}] [-o OUTPUT]
 ```
 
 | Argument | Description | Default |
 |---|---|---|
-| `file` | Path to a PDF, image, or document | required |
+| `file` | Path to a PDF, image, document, or folder | required |
 | `-f`, `--format` | `markdown`, `json`, or `text` | `markdown` |
-| `-o`, `--output` | Write the result to this file instead of stdout | stdout |
+| `-o`, `--output` | For a file, write the result to this path. For a folder, write one output file per document into this directory, keeping relative paths. | stdout |
+| `--workers` | Files per micro-batch. `auto` uses the CPU count. `1` parses one file at a time. | `auto` |
 
 Examples:
 
@@ -93,29 +94,43 @@ uv run docnano samples/sample_invoice.pdf
 
 # Save JSON to a file
 uv run docnano samples/attention_is_all_you_need.pdf -f json -o paper.json
+
+# Parse every supported file in a folder, in CPU-sized micro-batches
+uv run docnano samples -f markdown
+
+# Parse a folder one file at a time
+uv run docnano samples --workers 1
+
+# Write one output file per document
+uv run docnano samples -f json -o parsed-samples
 ```
 
-On any exception the CLI prints `Error: <message>` to stderr and exits with status 1.
+When the input is a folder, the CLI walks supported suffixes and skips hidden files. `--workers auto` (the default) parses the files in micro-batches sized to the CPU count. Each batch runs together, then the next batch starts. `--workers 1` parses one file at a time. Without `-o` it prints each file under a `===== relative/path =====` heading, in file order. A failed file is reported and the rest still parse; the process then exits with status 1. On any other exception the CLI prints `Error: <message>` to stderr and exits with status 1.
 
 ### 4.2 Web UI
 
 ```bash
 cd ui && pnpm install && pnpm build     # one-time: build the static site into ui/dist
-uv run docnano-ui [-p PORT]             # then open http://127.0.0.1:8501/app/
+uv run docnano-ui [-p PORT] [--workers auto|N]   # then open http://127.0.0.1:8501/parser/
 ```
 
-The `/app` page of the site provides:
+The `/parser` page is the full-page studio. `/app` opens the same studio. The `/dashboard` page is separate and shows stored parses.
 
-- A drop zone accepting `pdf, png, jpg, jpeg, docx, pptx, xlsx` (up to 50 MB).
-- An output format toggle (`markdown`, `json`, `text`) and `extract blocks` / `extract images` options.
-- A result panel with the raw output, parse time, **Copy** and **Download** (with the matching MIME type).
+- File and folder selection: **Add files**, **Add folder**, and a drop area that accepts mixed files and nested folders. Each new folder is added to the ones already selected. Supported types are `pdf, png, jpg, jpeg, docx, pptx, xlsx` (up to 50 MB each). Hidden files are skipped. Unsupported types are marked skipped; oversized files are marked failed and are not uploaded. Switching to the dashboard while a parse is running keeps the queue and continues the remaining files. Returning to the parser shows the same progress.
+- Command bar: **Add files**, **Add folder**, the output format, **Options**, **Dashboard**, **Clear**, **Cancel**, and **Parse**. **Options** holds Blocks, Images, and **Files at once**. The status line shows files finished, the failed count when any file fails, and the current run time.
+- Folder rail: selected folders appear in the left rail, collapsed. Each folder shows files done, progress, failed files, pages, and time. Open a folder to see that folder’s files, status, pages, time, and progress. A large folder can be searched by file name. The document pane on the right shows the selected file’s pages, time, and pages per second, with the output on the code surface.
+- Micro-batch parsing: the browser expands each folder. **Files at once** chooses how many files are sent to `POST /api/parse` together, from 1 up to the server worker count. The default is 1, so each file keeps the single-file speed. Presets include 1, 4, 8, and All CPUs. A batch of one file keeps LiteParse’s normal per-document workers. A larger batch overlaps files and splits those workers across the batch. **Cancel** aborts the requests in the current batch and leaves the rest queued.
+- Dashboard: while a parse is running, `/dashboard` shows that job as one progress block: done, parsing, queued, failed, skipped, elapsed time, and files per minute. The stored summary also shows the failed document count. Click **Files** or **Failed** to list those stored documents. Click the same tile again to show every stored file. It lists the files in the current batch, failed files, and collapsed folder totals. A folder total opens that folder in the parser. A failed file opens in the parser. Stored history stays below, newest first, with search and pages of 25 rows. History refreshes when the run finishes and every few seconds while parsing continues. Click a stored row to open that output. **Clear history** deletes the stored rows. **Clear** on the parser removes the current selection and leaves the stored history.
+- Stored parses: each finished `POST /api/parse` is saved in `~/.docnano/docnano.sqlite`. The row keeps the file path, time taken, pages, and the markdown, text, or JSON output for the format that was parsed. A studio path is the relative path from the browser, because the upload is deleted after parsing.
+- Per-file results: select a finished file in the parser, or a stored row on the dashboard, to read its raw output, then **Copy** or **Download** it. Failed and skipped files stay visible with their reason.
+- Selection and options are locked while a batch is running.
 
-The server binds to `127.0.0.1` only. Endpoints: `GET /api/health`, `POST /api/parse` (multipart fields `file`, `format`, `extract_blocks`, `extract_images`; returns `{text, format, elapsed_ms}`), and the static site at `/`. Errors are generic JSON (`400`, `413`, `415`, `500`).
+The browser cannot send a real local directory path, so folder input is collected in the page and uploaded file by file. The server binds to `127.0.0.1` only. Endpoints: `GET /api/health` (returns `{status, cpus, workers}`), `POST /api/parse` (multipart fields `file`, `format`, `extract_blocks`, `extract_images`, optional `relative_path`, and optional `batch`; returns `{text, format, elapsed_ms, pages, id}` and echoes `relative_path` when provided), `GET /api/documents` (stored dashboard rows without the document body), `GET /api/documents/{id}` (one stored row, including markdown, text, or JSON), `DELETE /api/documents` (clears stored rows), and the static site at `/`. `batch` is the number of files in the current micro-batch. `1`, or an omitted value, parses that file with the normal per-document workers. A higher value uses a worker pool of that size and splits the per-document workers across the batch. The server parses at most `workers` files at once. Errors are generic JSON (`400`, `413`, `415`, `500`).
 
 ### 4.3 Python API
 
 ```python
-from docnano import DocNano, parse_document
+from docnano import DocNano, parse_document, parse_paths
 
 # Convenience helper: returns the parsed text as a string
 text = parse_document("samples/sample_invoice.pdf", output_format="markdown")
@@ -124,6 +139,11 @@ text = parse_document("samples/sample_invoice.pdf", output_format="markdown")
 nano = DocNano(output_format="json", extract_blocks=True, extract_images=False)
 result = nano.parse("samples/attention_is_all_you_need.pdf")
 print(result.text)
+
+# File or folder: one item per supported file
+items = parse_paths("samples", output_format="markdown", workers="auto")
+for item in items:
+    print(item["relative_path"], item["error"] or item["text"][:80])
 ```
 
 ---
@@ -132,23 +152,25 @@ print(result.text)
 
 ### 5.1 `docnano/__init__.py`
 
-Exports `DocNano` and `parse_document`, and defines `__version__ = "0.1.0"`.
+Exports `DocNano`, `parse_document`, and `parse_paths`, and defines `__version__ = "0.1.0"`.
 
 ### 5.2 `docnano/core.py`
 
-**`class DocNano(output_format="markdown", extract_blocks=False, extract_images=False)`**
+**`class DocNano(output_format="markdown", extract_blocks=False, extract_images=False, workers=1)`**
 
 | Parameter | Type | Meaning |
 |---|---|---|
 | `output_format` | `"markdown" \| "json" \| "text"` | Format of the parsed output |
 | `extract_blocks` | `bool` | Passed through to LiteParse to extract structural blocks |
 | `extract_images` | `bool` | Passed through to LiteParse to extract images |
+| `workers` | `int` | `1` parses in process. A higher value opens a LiteParse worker pool of that size and splits the per-document workers across the files in the batch. |
 
 Constructor behavior:
 
 1. Calls `liteparse.models.pull("ocria-nano")` to ensure the OCR model is available.
 2. Stores the options as attributes.
-3. Builds `LiteParse(ocr_backend="ocria-nano", output_format=..., extract_blocks=..., extract_images=...)` and keeps it as `self._parser`.
+3. Builds `LiteParse(ocr_backend="ocria-nano", output_format=..., extract_blocks=..., extract_images=...)` and keeps it as `self._parser`. When `workers` is greater than 1, it also passes `pool_size=workers` and `num_workers` set to `(CPU count - 1) // workers`, with a minimum of 1.
+4. `close()` shuts down that pool.
 
 **`DocNano.parse(file_path) -> Any`**
 
@@ -158,20 +180,32 @@ Constructor behavior:
 
 **`parse_document(file_path, output_format="markdown") -> str`**
 
-A one-shot helper that creates a new `DocNano`, parses the file, and returns `result.text` (or `str(result)` if there is no `.text`). It re-creates the parser on every call, so use `DocNano` directly for batches.
+A one-shot helper that creates a new `DocNano`, parses the file, and returns `result.text` (or `str(result)` if there is no `.text`). It re-creates the parser on every call, so use `DocNano` or `parse_paths` for batches.
+
+**`parse_paths(path, output_format="markdown", extract_blocks=False, extract_images=False, parser=None, workers=1) -> list[ParseItem]`**
+
+- Accepts a file or a directory.
+- For a directory, walks supported suffixes (the same allowlist as the web server) and skips hidden files.
+- `workers=1` parses one file at a time. `workers="auto"` uses the CPU count. Files are parsed in micro-batches of that width, and the returned list stays in file order. A path that resolves to one file uses the normal per-document workers, even when `workers` is higher.
+- A supplied `parser` uses that parser’s `workers` value.
+- Returns a list of `{relative_path, text, error}` items. A failure on one file is recorded in `error`; the rest still parse.
+- Raises `FileNotFoundError` if the path does not exist.
+- `available_cpus()` and `resolve_workers(workers)` expose the same CPU and worker rules used by the CLI and server.
 
 ### 5.3 `docnano/cli.py`
 
-`main()` builds an `argparse` parser (see 4.1), creates a `DocNano` for the chosen format, parses the file, and either writes UTF-8 text to `--output` or prints it. It is registered as the `docnano` console script and can also run via `python -m docnano.cli`.
+`main()` builds an `argparse` parser (see 4.1). For a file it creates a `DocNano` for the chosen format, parses the file, and either writes UTF-8 text to `--output` or prints it. For a folder it calls `parse_paths` with the resolved `--workers` count, prints per-file headings or writes one output file per document into the `--output` directory. A folder that contains one supported file keeps the normal per-document workers. It is registered as the `docnano` console script and can also run via `python -m docnano.cli`.
 
 ### 5.4 `docnano/server.py`
 
 A Starlette app (`create_app`) run by `main()` through uvicorn on `127.0.0.1`:
 
-1. `POST /api/parse` validates the extension and format against allowlists, enforces the 50 MB limit and a single-file form, and writes the upload to a `TemporaryDirectory`.
-2. Parsing runs in a threadpool; one `DocNano` is cached per `(format, extract_blocks, extract_images)` under a lock, so the model is loaded once per combination.
-3. Errors return generic JSON messages; details are not exposed to the client.
-4. When `ui/dist` exists it is mounted at `/` (`StaticFiles(html=True)`).
+1. `POST /api/parse` validates the extension and format against allowlists, enforces the 50 MB limit and a single-file form, optionally echoes `relative_path`, and writes the upload to a `TemporaryDirectory`. The web UI calls this once per file, and a micro-batch sends several of those requests together.
+2. Parsing runs in a threadpool, limited to `--workers` concurrent files. A request with `batch` of 1 uses an in-process `DocNano`. A larger batch uses a pool sized to that batch and splits the per-document workers across the files. One `DocNano` is cached per `(format, extract_blocks, extract_images, workers)` under a lock, so each mode is loaded once per combination.
+3. `GET /api/health` returns `status`, `cpus`, and `workers`.
+4. After a parse, the server writes one row to `~/.docnano/docnano.sqlite`. `GET /api/documents` lists those rows for the dashboard. `GET /api/documents/{id}` returns the stored output. `DELETE /api/documents` clears the table. Set `DOCNANO_DB` to use another SQLite file.
+5. Errors return generic JSON messages; details are not exposed to the client.
+6. When `ui/dist` exists it is mounted at `/` (`StaticFiles(html=True)`).
 
 ---
 
@@ -179,11 +213,11 @@ A Starlette app (`create_app`) run by `main()` through uvicorn on `127.0.0.1`:
 
 ```mermaid
 flowchart LR
-    A[Input file<br/>PDF / image / Office] --> B{Interface}
+    A[Input file or folder<br/>PDF / image / Office] --> B{Interface}
     B -->|CLI| C[cli.main]
-    B -->|Web| D[server.py<br/>temp file]
-    B -->|Python| E[DocNano / parse_document]
-    C --> F[DocNano.parse]
+    B -->|Web| D[UI queue then server.py<br/>one temp file per request]
+    B -->|Python| E[DocNano / parse_document / parse_paths]
+    C --> F[DocNano.parse or parse_paths]
     D --> F
     E --> F
     F --> G[LiteParse<br/>ocr_backend=ocria-nano]
@@ -208,8 +242,8 @@ These come from reading the code. None were verified by running it.
 1. **Network on first use.** `models.pull("ocria-nano")` runs on every `DocNano()` construction. It may be a cheap no-op when the model is cached, but the first run needs network access, which sits slightly at odds with the "fully local" claim.
 2. **No tests.** The repository has no test suite or CI configuration.
 3. **Web UI needs a build step.** `ui/dist` must be built with `pnpm build` before `docnano-ui` can serve the page; without it only the API is available.
-4. **Raw output only.** The `/app` result panel shows the output as raw text; it does not render Markdown or JSON.
-5. **Upload types vs. CLI.** The UI limits uploads to `pdf, png, jpg, jpeg, docx, pptx, xlsx` and 50 MB. The CLI imposes no restriction beyond what LiteParse supports.
+4. **Raw output only.** The parser studio shows the output as raw text; it does not render Markdown or JSON.
+5. **Upload types vs. CLI.** The UI and folder walks limit files to `pdf, png, jpg, jpeg, docx, pptx, xlsx`. The UI also caps each upload at 50 MB. Parsing a single CLI file still imposes no extra suffix restriction beyond what LiteParse supports.
 6. **`extract_blocks` / `extract_images`** are available on `DocNano` and in the UI, but are not exposed through the CLI.
 7. **Local only.** The server has no authentication and is meant for loopback use.
 8. **Metadata.** `pyproject.toml` still has the placeholder description "Add your description here".
@@ -234,5 +268,6 @@ These come from reading the code. None were verified by running it.
 uv sync                                          # install
 uv run docnano samples/sample_invoice.pdf        # CLI, Markdown to stdout
 uv run docnano file.pdf -f json -o out.json      # CLI, JSON to file
-(cd ui && pnpm build) && uv run docnano-ui       # web UI at http://127.0.0.1:8501/app/
+uv run docnano samples -o parsed-samples         # CLI folder, one file per document
+(cd ui && pnpm build) && uv run docnano-ui       # web UI at http://127.0.0.1:8501/parser/
 ```

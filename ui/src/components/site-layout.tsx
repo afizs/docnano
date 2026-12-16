@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
+import { SiteChrome } from "@/components/site-chrome";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { I18nProvider } from "@/i18n/provider";
@@ -11,10 +12,7 @@ export async function SiteLayout({ lang, children }: { lang: string; children: R
     <I18nProvider lang={lang} dictionary={dictionary}>
       <Providers>
         <SiteHeader lang={lang} />
-        <main id="main" className="flex flex-1 flex-col">
-          {children}
-        </main>
-        <SiteFooter lang={lang} />
+        <SiteChrome footer={<SiteFooter lang={lang} />}>{children}</SiteChrome>
       </Providers>
     </I18nProvider>
   );
