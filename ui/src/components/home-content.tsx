@@ -1,8 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, BookOpen, Cpu, FileCode, FileText, Globe2, Lock, ShieldCheck, Sparkles, Terminal } from "lucide-react";
+import { ArrowRight, BookOpen, Cpu, FileCode, FileText, Globe2, Lock, Sparkles, Terminal } from "lucide-react";
 import { CodeBlock } from "@/components/code-block";
-import { ParserApp } from "@/components/docnano/parser-app";
 
 export async function HomeContent({ lang: _lang }: { lang: string }) {
   return (
@@ -35,12 +34,12 @@ export async function HomeContent({ lang: _lang }: { lang: string }) {
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
-              <a
-                href="#parser"
+              <Link
+                href="/parser"
                 className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2.5 text-[13.5px] font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
               >
                 <FileCode className="size-4" /> Open Web Parser <ArrowRight className="size-4" />
-              </a>
+              </Link>
               <Link
                 href="/docs"
                 className="inline-flex items-center gap-2 rounded-md border border-rule bg-card px-4 py-2.5 text-[13.5px] font-medium transition-colors hover:border-primary/40"
@@ -104,28 +103,24 @@ export async function HomeContent({ lang: _lang }: { lang: string }) {
         </div>
       </section>
 
-      {/* 2. Interactive Parser Workspace Section */}
-      <section id="parser" className="border-b border-rule bg-background py-16 md:py-20">
-        <div className="mx-auto max-w-6xl px-5 md:px-6">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-primary">Live Parser</p>
-              <span className="flex items-center gap-1.5 font-mono text-[11px] text-primary">
-                <ShieldCheck className="size-3.5" /> 100% Local (127.0.0.1)
-              </span>
-            </div>
-            <h2 className="text-[28px] font-semibold tracking-[-0.025em] md:text-[36px]">
-              Parse your document locally.
+      <section className="border-b border-rule bg-background py-16 md:py-20">
+        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-5 md:flex-row md:items-end md:justify-between md:px-6">
+          <div>
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-primary">Parser</p>
+            <h2 className="mt-2 text-[28px] font-semibold tracking-[-0.025em] md:text-[36px]">
+              Parse files and folders in the studio.
             </h2>
-            <p className="max-w-2xl text-[14.5px] text-muted-foreground">
-              Drop in a PDF, image, or Office file (`.docx`, `.pptx`, `.xlsx`). Files are parsed strictly on your
-              local machine and deleted immediately after processing.
+            <p className="mt-2 max-w-2xl text-[14.5px] text-muted-foreground">
+              Add files or several folders. Each folder changes color as its files finish, and opening a folder shows
+              individual file progress.
             </p>
           </div>
-
-          <div className="mt-8">
-            <ParserApp />
-          </div>
+          <Link
+            href="/parser"
+            className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2.5 text-[13.5px] font-medium text-primary-foreground"
+          >
+            Open parser <ArrowRight className="size-4" />
+          </Link>
         </div>
       </section>
 

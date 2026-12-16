@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   const lang = fallbackLng;
   return (
-    <html lang={lang} dir={getLanguageDirection(lang)}>
+    <html lang={lang} dir={getLanguageDirection(lang)} suppressHydrationWarning>
       <body className={`${fontVariables} flex min-h-screen flex-col font-sans`}>
         <SiteLayout lang={lang}>{children}</SiteLayout>
       </body>

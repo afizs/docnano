@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { BookOpen, FileCode, LayoutDashboard } from "lucide-react";
+import { BarChart3, BookOpen, FileCode, LayoutDashboard } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type SiteHeaderProps = {
   lang?: string;
@@ -25,18 +26,22 @@ export async function SiteHeader({ lang: _lang }: SiteHeaderProps) {
               0.1.0
             </span>
           </Link>
-          <div className="flex items-center gap-4 md:gap-6">
-            <nav aria-label="Main navigation" className="flex items-center gap-4 text-[13px] md:gap-6">
+          <div className="flex items-center gap-3 md:gap-5">
+            <nav aria-label="Main navigation" className="flex items-center gap-3 text-[13px] md:gap-6">
               <Link href="/" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <LayoutDashboard className="size-3.5" /> Overview
+                <LayoutDashboard className="size-3.5" /> <span className="hidden sm:inline">Overview</span>
               </Link>
-              <Link href="/#parser" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <FileCode className="size-3.5" /> Parser
+              <Link href="/parser" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+                <FileCode className="size-3.5" /> <span className="hidden sm:inline">Parser</span>
+              </Link>
+              <Link href="/dashboard" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+                <BarChart3 className="size-3.5" /> <span className="hidden sm:inline">Dashboard</span>
               </Link>
               <Link href="/docs" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <BookOpen className="size-3.5" /> Documentation
+                <BookOpen className="size-3.5" /> <span className="hidden sm:inline">Documentation</span>
               </Link>
             </nav>
+            <ThemeToggle />
           </div>
         </div>
       </header>
