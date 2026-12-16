@@ -3,47 +3,96 @@
 import { useRef, useState } from "react";
 import { ResultPanel } from "@/components/docnano/result-panel";
 import { UploadPanel } from "@/components/docnano/upload-panel";
-import { maxUploadBytes, parseFile, type ParseOptions, type ParseResult } from "@/lib/docnano/parse-client";
+import {
+  jobsFromCollected,
+  parseFile,
+  type CollectedFile,
+  type ParseJob,
+  type ParseOptions,
+} from "@/lib/docnano/parse-client";
+
+function firstSelectableId(jobs: ParseJob[]): string | null {
+  return jobs.find((job) => job.status === "done")?.id ?? jobs[0]?.id ?? null;
+}
 
 export function ParserApp() {
-  const [file, setFile] = useState<File | null>(null);
+  const [jobs, setJobs] = useState<ParseJob[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const [options, setOptions] = useState<ParseOptions>({ format: "markdown", extractBlocks: false, extractImages: false });
-  const [result, setResult] = useState<ParseResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [parsedName, setParsedName] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
 
-  function chooseFile(selected: File | null) {
-    setResult(null);
-    setError(selected && selected.size > maxUploadBytes ? "File is too large (50 MB maximum)." : null);
-    setFile(selected && selected.size <= maxUploadBytes ? selected : null);
+  function chooseFiles(collected: CollectedFile[]) {
+    const next = jobsFromCollected(collected);
+    setJobs(next.jobs);
+    setNotice(next.notice);
+    setSelectedId(firstSelectableId(next.jobs));
+  }
+
+  function clearFiles() {
+    if (busy) return;
+    setJobs([]);
+    setNotice(null);
+    setSelectedId(null);
+  }
+
+  function patchJob(id: string, patch: Partial<ParseJob>) {
+    setJobs((current) => current.map((job) => (job.id === id ? { ...job, ...patch } : job)));
   }
 
   async function run() {
-    if (!file) return;
+    const pending = jobs.filter((job) => job.status === "queued" && job.file);
+    if (pending.length === 0) return;
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
     setBusy(true);
-    setError(null);
-    setResult(null);
+    setNotice(null);
+
     try {
-      const parsed = await parseFile(file, options, current.signal);
-      setResult(parsed);
-      setParsedName(file.name);
-    } catch (caught) {
-      if (caught instanceof DOMException && caught.name === "AbortError") return;
-      setError(caught instanceof Error ? caught.message : "The document could not be parsed.");
+      for (const job of pending) {
+        if (current.signal.aborted) break;
+        patchJob(job.id, { status: "parsing", error: null, result: null });
+        setSelectedId(job.id);
+        try {
+          const parsed = await parseFile(job.file as File, options, current.signal, job.relativePath);
+          patchJob(job.id, { status: "done", result: parsed, error: null });
+        } catch (caught) {
+          if (caught instanceof DOMException && caught.name === "AbortError") {
+            patchJob(job.id, { status: "queued", error: null, result: null });
+            break;
+          }
+          patchJob(job.id, {
+            status: "failed",
+            result: null,
+            error: caught instanceof Error ? caught.message : "The document could not be parsed.",
+          });
+        }
+      }
     } finally {
       if (controller.current === current) setBusy(false);
     }
   }
 
+  function cancel() {
+    controller.current?.abort();
+  }
+
   return (
-    <div className="mt-8 grid gap-4 lg:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)] lg:items-start">
-      <UploadPanel file={file} onFileChange={chooseFile} options={options} onOptionsChange={setOptions} onParse={run} busy={busy} />
-      <ResultPanel sourceName={parsedName} result={result} error={error} busy={busy} />
+    <div className="mt-6 grid gap-3 lg:grid-cols-[minmax(16rem,0.7fr)_minmax(0,1.3fr)] lg:items-start">
+      <UploadPanel
+        jobs={jobs}
+        notice={notice}
+        onCollect={chooseFiles}
+        onClear={clearFiles}
+        options={options}
+        onOptionsChange={setOptions}
+        onParse={run}
+        onCancel={cancel}
+        busy={busy}
+      />
+      <ResultPanel jobs={jobs} selectedId={selectedId} onSelect={setSelectedId} busy={busy} />
     </div>
   );
 }

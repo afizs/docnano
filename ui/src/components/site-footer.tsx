@@ -41,8 +41,13 @@ export async function SiteFooter({ lang: _lang }: SiteFooterProps) {
           <h2 className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Resources</h2>
           <ul className="mt-4 space-y-2.5 text-[13px]">
             <li>
-              <Link href="/" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+              <Link href="/parser" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
                 <FileCode className="size-3.5" /> Web Parser
+              </Link>
+            </li>
+            <li>
+              <Link href="/dashboard" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+                <FileCode className="size-3.5" /> Dashboard
               </Link>
             </li>
             <li>
