@@ -10,12 +10,52 @@ export type ParseOptions = {
   format: OutputFormat;
   extractBlocks: boolean;
   extractImages: boolean;
+  extractLinks: boolean;
+  keepHeadersFooters: boolean;
+  targetPages: string;
   batchSize?: number;
 };
 
 export type ParseCapacity = {
   cpus: number;
   workers: number;
+  version?: string;
+};
+
+export type OutlineItem = {
+  level: number;
+  title: string;
+  page: number | null;
+};
+
+export type PageText = {
+  page: number;
+  text: string;
+  characters: number;
+  label?: string | null;
+};
+
+export type DocumentInsights = {
+  words: number;
+  characters: number;
+  lines: number;
+  headings: number;
+  tables: number;
+  lists: number;
+  links: number;
+  codeBlocks: number;
+  pages: number;
+  readingMinutes: number;
+  outline: { level: number; title: string }[];
+  preview: string;
+};
+
+export type DocumentMeta = {
+  creator?: string;
+  producer?: string;
+  creationDate?: string;
+  modDate?: string;
+  encrypted?: boolean;
 };
 
 export type ParseResult = {
@@ -24,6 +64,10 @@ export type ParseResult = {
   elapsedMs: number;
   pages: number;
   id?: number;
+  pageTexts: PageText[];
+  outline: OutlineItem[];
+  insights: DocumentInsights | null;
+  meta: DocumentMeta | null;
 };
 
 export type StoredDocument = {
@@ -36,12 +80,40 @@ export type StoredDocument = {
   error: string | null;
   sizeBytes: number | null;
   createdAt: string;
+  wordCount: number | null;
+  headingCount: number | null;
+  tableCount: number | null;
+  preview: string | null;
+  snippet?: string | null;
 };
 
 export type StoredDocumentDetail = StoredDocument & {
   markdown: string | null;
   text: string | null;
   jsonText: string | null;
+  insights: DocumentInsights | null;
+  outline: OutlineItem[];
+  pageTexts: PageText[];
+  meta: DocumentMeta | null;
+};
+
+export type SampleDocument = {
+  id: string;
+  file: string;
+  title: string;
+  blurb: string;
+  available: boolean;
+  sizeBytes: number | null;
+};
+
+export type LibraryStats = {
+  total: number;
+  done: number;
+  failed: number;
+  pages: number;
+  words: number;
+  elapsedMs: number;
+  averageMs: number;
 };
 
 export function formatDuration(ms: number): string {
@@ -95,6 +167,15 @@ export type FolderGroup = {
 };
 
 export const looseFilesGroupId = "__files__";
+
+export const defaultParseOptions: ParseOptions = {
+  format: "markdown",
+  extractBlocks: false,
+  extractImages: false,
+  extractLinks: true,
+  keepHeadersFooters: false,
+  targetPages: "",
+};
 
 export function sourceGroup(relativePath: string): { id: string; name: string } {
   const parts = relativePath.split("/").filter(Boolean);
@@ -328,22 +409,136 @@ export function queuedJobs(jobs: ParseJob[]): ParseJob[] {
   return jobs.filter((job) => job.status === "queued");
 }
 
+function asFormat(value: unknown): OutputFormat {
+  return value === "json" || value === "text" ? value : "markdown";
+}
+
+function asNumber(value: unknown): number | null {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function asInsights(value: unknown): DocumentInsights | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  return {
+    words: Number(row.words) || 0,
+    characters: Number(row.characters) || 0,
+    lines: Number(row.lines) || 0,
+    headings: Number(row.headings) || 0,
+    tables: Number(row.tables) || 0,
+    lists: Number(row.lists) || 0,
+    links: Number(row.links) || 0,
+    codeBlocks: Number(row.code_blocks) || 0,
+    pages: Number(row.pages) || 0,
+    readingMinutes: Number(row.reading_minutes) || 0,
+    outline: Array.isArray(row.outline)
+      ? row.outline
+          .map((item) => {
+            if (!item || typeof item !== "object") return null;
+            const entry = item as Record<string, unknown>;
+            return typeof entry.title === "string"
+              ? { level: Number(entry.level) || 1, title: entry.title }
+              : null;
+          })
+          .filter((item): item is { level: number; title: string } => item != null)
+      : [],
+    preview: typeof row.preview === "string" ? row.preview : "",
+  };
+}
+
+function asOutline(value: unknown): OutlineItem[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      if (typeof row.title !== "string") return null;
+      const page = Number(row.page);
+      return {
+        level: Number(row.level) || 1,
+        title: row.title,
+        page: Number.isFinite(page) && page > 0 ? page : null,
+      };
+    })
+    .filter((item): item is OutlineItem => item != null);
+}
+
+function asPages(value: unknown): PageText[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item, index) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      const text = typeof row.text === "string" ? row.text : "";
+      return {
+        page: Number(row.page) || index + 1,
+        text,
+        characters: Number(row.characters) || text.length,
+        label: typeof row.label === "string" ? row.label : null,
+      };
+    })
+    .filter((item) => item != null) as PageText[];
+}
+
+function asMeta(value: unknown): DocumentMeta | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  return {
+    creator: typeof row.creator === "string" ? row.creator : undefined,
+    producer: typeof row.producer === "string" ? row.producer : undefined,
+    creationDate: typeof row.creation_date === "string" ? row.creation_date : undefined,
+    modDate: typeof row.mod_date === "string" ? row.mod_date : undefined,
+    encrypted: typeof row.encrypted === "boolean" ? row.encrypted : undefined,
+  };
+}
+
+function parseResultFromPayload(payload: unknown, format: OutputFormat): ParseResult {
+  if (!payload || typeof payload !== "object") throw new Error("The server returned an unexpected response.");
+  const data = payload as Record<string, unknown>;
+  if (typeof data.text !== "string") throw new Error("The server returned an unexpected response.");
+  const pages = Number(data.pages);
+  const id = Number(data.id);
+  return {
+    text: data.text,
+    format,
+    elapsedMs: Number(data.elapsed_ms) || 0,
+    pages: Number.isFinite(pages) && pages > 0 ? pages : 0,
+    id: Number.isInteger(id) && id > 0 ? id : undefined,
+    pageTexts: asPages(data.page_texts),
+    outline: asOutline(data.outline),
+    insights: asInsights(data.insights),
+    meta: asMeta(data.meta),
+  };
+}
+
 /** Reads the server micro-batch size. Falls back to one file at a time. */
 export async function fetchParseCapacity(): Promise<ParseCapacity> {
   try {
     const response = await fetch("/api/health");
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok || !payload || typeof payload !== "object") return { cpus: 1, workers: 1 };
-    const data = payload as { cpus?: unknown; workers?: unknown };
+    const data = payload as { cpus?: unknown; workers?: unknown; version?: unknown };
     const cpus = Number(data.cpus);
     const workers = Number(data.workers);
     return {
       cpus: Number.isFinite(cpus) && cpus > 0 ? cpus : 1,
       workers: Number.isFinite(workers) && workers > 0 ? workers : 1,
+      version: typeof data.version === "string" ? data.version : undefined,
     };
   } catch {
     return { cpus: 1, workers: 1 };
   }
+}
+
+function appendOptions(body: FormData, options: ParseOptions) {
+  body.append("format", options.format);
+  body.append("extract_blocks", String(options.extractBlocks));
+  body.append("extract_images", String(options.extractImages));
+  body.append("extract_links", String(options.extractLinks));
+  body.append("keep_headers_footers", String(options.keepHeadersFooters));
+  body.append("batch", String(options.batchSize && options.batchSize > 0 ? options.batchSize : 1));
+  if (options.targetPages.trim()) body.append("target_pages", options.targetPages.trim());
 }
 
 /** Sends the file to the local DocNano server. Throws an Error with a user-safe message. */
@@ -355,10 +550,7 @@ export async function parseFile(
 ): Promise<ParseResult> {
   const body = new FormData();
   body.append("file", file);
-  body.append("format", options.format);
-  body.append("extract_blocks", String(options.extractBlocks));
-  body.append("extract_images", String(options.extractImages));
-  body.append("batch", String(options.batchSize && options.batchSize > 0 ? options.batchSize : 1));
+  appendOptions(body, options);
   if (relativePath) body.append("relative_path", relativePath);
 
   let response: Response;
@@ -377,21 +569,61 @@ export async function parseFile(
         : "The document could not be parsed.";
     throw new Error(message);
   }
-  const data = payload as { text?: unknown; elapsed_ms?: unknown; pages?: unknown; id?: unknown };
-  if (typeof data.text !== "string") throw new Error("The server returned an unexpected response.");
-  const pages = Number(data.pages);
-  const id = Number(data.id);
-  return {
-    text: data.text,
-    format: options.format,
-    elapsedMs: Number(data.elapsed_ms) || 0,
-    pages: Number.isFinite(pages) && pages > 0 ? pages : 0,
-    id: Number.isInteger(id) && id > 0 ? id : undefined,
-  };
+  return parseResultFromPayload(payload, options.format);
 }
 
-function asFormat(value: unknown): OutputFormat {
-  return value === "json" || value === "text" ? value : "markdown";
+export async function fetchSamples(): Promise<SampleDocument[]> {
+  const response = await fetch("/api/samples");
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok || !payload || typeof payload !== "object" || !("samples" in payload)) return [];
+  const rows = (payload as { samples?: unknown }).samples;
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      if (typeof row.id !== "string" || typeof row.title !== "string") return null;
+      return {
+        id: row.id,
+        file: typeof row.file === "string" ? row.file : row.id,
+        title: row.title,
+        blurb: typeof row.blurb === "string" ? row.blurb : "",
+        available: row.available !== false,
+        sizeBytes: asNumber(row.size_bytes),
+      };
+    })
+    .filter((item): item is SampleDocument => item != null);
+}
+
+export async function parseSample(sampleId: string, options: ParseOptions, signal?: AbortSignal): Promise<ParseResult> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/samples/${sampleId}/parse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        format: options.format,
+        extract_blocks: options.extractBlocks,
+        extract_images: options.extractImages,
+        extract_links: options.extractLinks,
+        keep_headers_footers: options.keepHeadersFooters,
+        target_pages: options.targetPages.trim() || null,
+      }),
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new Error("Could not reach the local DocNano server. Start it with `uv run docnano-ui`.");
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error
+        : "The sample could not be parsed.";
+    throw new Error(message);
+  }
+  return parseResultFromPayload(payload, options.format);
 }
 
 function storedSummary(value: unknown): StoredDocument | null {
@@ -399,19 +631,21 @@ function storedSummary(value: unknown): StoredDocument | null {
   const row = value as Record<string, unknown>;
   const id = Number(row.id);
   if (!Number.isInteger(id) || id <= 0 || typeof row.file_path !== "string") return null;
-  const pages = Number(row.pages);
-  const elapsed = Number(row.elapsed_ms);
-  const size = Number(row.size_bytes);
   return {
     id,
     filePath: row.file_path,
-    elapsedMs: Number.isFinite(elapsed) ? elapsed : null,
-    pages: Number.isFinite(pages) ? pages : null,
+    elapsedMs: asNumber(row.elapsed_ms),
+    pages: asNumber(row.pages),
     format: asFormat(row.format),
     status: row.status === "failed" ? "failed" : "done",
     error: typeof row.error === "string" ? row.error : null,
-    sizeBytes: Number.isFinite(size) ? size : null,
+    sizeBytes: asNumber(row.size_bytes),
     createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    wordCount: asNumber(row.word_count),
+    headingCount: asNumber(row.heading_count),
+    tableCount: asNumber(row.table_count),
+    preview: typeof row.preview === "string" ? row.preview : null,
+    snippet: typeof row.snippet === "string" ? row.snippet : null,
   };
 }
 
@@ -421,7 +655,21 @@ export function storedText(document: StoredDocumentDetail): string {
   return document.markdown ?? "";
 }
 
-/** Reads stored parse rows for the dashboard. */
+export function storedAsResult(document: StoredDocumentDetail): ParseResult {
+  return {
+    text: storedText(document),
+    format: document.format,
+    elapsedMs: document.elapsedMs ?? 0,
+    pages: document.pages ?? 0,
+    id: document.id,
+    pageTexts: document.pageTexts,
+    outline: document.outline,
+    insights: document.insights,
+    meta: document.meta,
+  };
+}
+
+/** Reads stored parse rows for the library. */
 export async function fetchDocuments(): Promise<StoredDocument[]> {
   const response = await fetch("/api/documents");
   const payload: unknown = await response.json().catch(() => null);
@@ -447,6 +695,39 @@ export async function fetchDocument(id: number): Promise<StoredDocumentDetail> {
     markdown: typeof row.markdown === "string" ? row.markdown : null,
     text: typeof row.text === "string" ? row.text : null,
     jsonText: typeof row.json_text === "string" ? row.json_text : null,
+    insights: asInsights(row.insights),
+    outline: asOutline(row.outline),
+    pageTexts: asPages(row.page_texts),
+    meta: asMeta(row.meta),
+  };
+}
+
+export async function searchDocuments(query: string): Promise<StoredDocument[]> {
+  const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok || !payload || typeof payload !== "object" || !("results" in payload)) {
+    throw new Error("Could not search stored documents.");
+  }
+  const rows = (payload as { results?: unknown }).results;
+  if (!Array.isArray(rows)) return [];
+  return rows.map(storedSummary).filter((row): row is StoredDocument => row != null);
+}
+
+export async function fetchLibraryStats(): Promise<LibraryStats> {
+  const response = await fetch("/api/stats");
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok || !payload || typeof payload !== "object") {
+    throw new Error("Could not load library stats.");
+  }
+  const row = payload as Record<string, unknown>;
+  return {
+    total: Number(row.total) || 0,
+    done: Number(row.done) || 0,
+    failed: Number(row.failed) || 0,
+    pages: Number(row.pages) || 0,
+    words: Number(row.words) || 0,
+    elapsedMs: Number(row.elapsed_ms) || 0,
+    averageMs: Number(row.average_ms) || 0,
   };
 }
 
@@ -454,4 +735,18 @@ export async function fetchDocument(id: number): Promise<StoredDocumentDetail> {
 export async function clearDocuments(): Promise<void> {
   const response = await fetch("/api/documents", { method: "DELETE" });
   if (!response.ok) throw new Error("Could not clear stored documents.");
+}
+
+export async function deleteDocument(id: number): Promise<void> {
+  const response = await fetch(`/api/documents/${id}`, { method: "DELETE" });
+  if (!response.ok) throw new Error("Could not delete that stored document.");
+}
+
+export function downloadText(name: string, text: string, format: OutputFormat) {
+  const url = URL.createObjectURL(new Blob([text], { type: outputMime[format] }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

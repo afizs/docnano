@@ -6,7 +6,10 @@ from typing import Any, Literal, TypedDict, Union
 
 from liteparse import LiteParse, models
 
+from docnano.serialize import serialize_result
+
 ALLOWED_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".docx", ".pptx", ".xlsx"}
+OUTPUT_FORMATS = ("markdown", "json", "text")
 
 
 def available_cpus() -> int:
@@ -27,10 +30,15 @@ def resolve_workers(workers: int | str | None = "auto") -> int:
     return value
 
 
-class ParseItem(TypedDict):
+class ParseItem(TypedDict, total=False):
     relative_path: str
     text: str | None
     error: str | None
+    pages: int | None
+    insights: dict[str, Any] | None
+    outline: list[dict[str, Any]] | None
+    page_texts: list[dict[str, Any]] | None
+    meta: dict[str, Any] | None
 
 
 @functools.cache
@@ -56,20 +64,37 @@ class DocNano:
         extract_blocks: bool = False,
         extract_images: bool = False,
         workers: int = 1,
+        extract_links: bool = False,
+        extract_metadata: bool = True,
+        keep_headers_footers: bool = False,
+        target_pages: str | None = None,
+        quiet: bool = True,
     ):
         if workers < 1:
             raise ValueError("workers must be at least 1")
+        if output_format not in OUTPUT_FORMATS:
+            raise ValueError("output_format must be markdown, json, or text")
         ensure_model()
         self.output_format = output_format
         self.extract_blocks = extract_blocks
         self.extract_images = extract_images
+        self.extract_links = extract_links
+        self.extract_metadata = extract_metadata
+        self.keep_headers_footers = keep_headers_footers
+        self.target_pages = target_pages
         self.workers = workers
         options: dict[str, Any] = {
             "ocr_backend": "ocria-nano",
             "output_format": output_format,
             "extract_blocks": extract_blocks,
             "extract_images": extract_images,
+            "extract_links": extract_links,
+            "extract_document_metadata": extract_metadata,
+            "keep_headers_footers": keep_headers_footers,
+            "quiet": quiet,
         }
+        if target_pages:
+            options["target_pages"] = target_pages
         # A micro-batch spends the CPUs across files. Each file keeps a share
         # of LiteParse's per-document workers, and at least one.
         if workers > 1:
@@ -83,6 +108,10 @@ class DocNano:
             raise FileNotFoundError(f"File not found: {path}")
         return self._parser.parse(str(path))
 
+    def parse_payload(self, file_path: Union[str, Path]) -> dict[str, Any]:
+        """Parse a file and return text plus pages, outline, and insights."""
+        return serialize_result(self.parse(file_path), self.output_format)
+
     def close(self) -> None:
         close = getattr(self._parser, "close", None)
         if close is not None:
@@ -94,8 +123,11 @@ def parse_document(
     output_format: Literal["markdown", "json", "text"] = "markdown",
 ) -> str:
     nano = DocNano(output_format=output_format)
-    result = nano.parse(file_path)
-    return getattr(result, "text", str(result))
+    try:
+        result = nano.parse(file_path)
+        return getattr(result, "text", str(result))
+    finally:
+        nano.close()
 
 
 def _is_hidden(path: Path, root: Path) -> bool:
@@ -120,11 +152,16 @@ def _collect_supported_files(root: Path) -> list[Path]:
 def _parse_one(nano: DocNano, root: Path, file_path: Path) -> ParseItem:
     relative_path = file_path.name if root.is_file() else str(file_path.relative_to(root))
     try:
-        result = nano.parse(file_path)
+        payload = nano.parse_payload(file_path)
         return {
             "relative_path": relative_path,
-            "text": getattr(result, "text", str(result)),
+            "text": payload["text"],
             "error": None,
+            "pages": payload["pages"],
+            "insights": payload["insights"],
+            "outline": payload["outline"],
+            "page_texts": payload["page_texts"],
+            "meta": payload["meta"],
         }
     except Exception as exc:
         return {"relative_path": relative_path, "text": None, "error": str(exc)}
@@ -137,11 +174,13 @@ def parse_paths(
     extract_images: bool = False,
     parser: DocNano | None = None,
     workers: int | str | None = 1,
+    extract_links: bool = False,
+    target_pages: str | None = None,
 ) -> list[ParseItem]:
     """Parse a file or every supported file in a folder. Failures are recorded per item.
 
     ``workers`` is the micro-batch width. ``1`` keeps the previous one-file-at-a-time
-    behavior.     ``"auto"`` uses the CPU count. Each batch runs together, then the next
+    behavior. ``"auto"`` uses the CPU count. Each batch runs together, then the next
     batch starts. Results stay in file order. One file keeps the normal
     per-document workers.
     """
@@ -162,6 +201,8 @@ def parse_paths(
         extract_blocks=extract_blocks,
         extract_images=extract_images,
         workers=worker_count,
+        extract_links=extract_links,
+        target_pages=target_pages,
     )
     if worker_count == 1 or len(files) <= 1:
         try:

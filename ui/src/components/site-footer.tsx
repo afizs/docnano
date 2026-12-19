@@ -16,10 +16,10 @@ export async function SiteFooter({ lang: _lang }: SiteFooterProps) {
               dn
             </span>
             <span className="text-[15px] font-semibold tracking-tight">DocNano</span>
-            <span className="rounded-sm border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">0.1.0</span>
+            <span className="rounded-sm border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">0.2.0</span>
           </div>
           <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
-            A fast, lightweight, and completely local document parsing application built with LiteParse and OCRia-nano-1.5.
+            A local document intelligence workbench: parse privately, read recovered Markdown, and search a library that stays on this machine.
           </p>
           <p className="mt-3 max-w-xs font-mono text-[10.5px] uppercase leading-relaxed tracking-[0.14em] text-muted-foreground">
             No uploads · No API keys · CPU only
@@ -42,12 +42,12 @@ export async function SiteFooter({ lang: _lang }: SiteFooterProps) {
           <ul className="mt-4 space-y-2.5 text-[13px]">
             <li>
               <Link href="/parser" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <FileCode className="size-3.5" /> Web Parser
+                <FileCode className="size-3.5" /> Workbench
               </Link>
             </li>
             <li>
               <Link href="/dashboard" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <FileCode className="size-3.5" /> Dashboard
+                <FileCode className="size-3.5" /> Library
               </Link>
             </li>
             <li>

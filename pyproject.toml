@@ -1,7 +1,7 @@
 [project]
 name = "docnano"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Fast, local document parsing to Markdown, JSON, or text with LiteParse and OCRia-nano-1.5."
 readme = "README.md"
 authors = [
     { name = "Afiz", email = "afizshaik@in.ibm.com" }
@@ -17,6 +17,14 @@ dependencies = [
 [project.scripts]
 docnano = "docnano.cli:main"
 docnano-ui = "docnano.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
