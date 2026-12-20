@@ -1,6 +1,6 @@
 [project]
 name = "docnano"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fast, local document parsing to Markdown, JSON, or text with LiteParse and OCRia-nano-1.5."
 readme = "README.md"
 authors = [

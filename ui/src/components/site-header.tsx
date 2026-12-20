@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, Command, FileSearch, FolderOpen, LayoutDashboard, ScanSearch } from "lucide-react";
+import { BookOpen, Command, FileSearch, FolderOpen, Gauge, LayoutDashboard, ScanSearch } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 
 const links = [
   { href: "/", label: "Home", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Dashboard", icon: Gauge },
   { href: "/parser", label: "Workbench", icon: ScanSearch },
-  { href: "/dashboard", label: "Library", icon: FolderOpen },
+  { href: "/library", label: "Library", icon: FolderOpen },
   { href: "/search", label: "Search", icon: FileSearch },
   { href: "/docs", label: "Docs", icon: BookOpen },
 ];
@@ -34,7 +35,7 @@ export function SiteHeader({ lang: _lang }: { lang?: string }) {
           <Link href="/" className="flex items-center gap-2.5" aria-label="DocNano home">
             <span className="flex size-7 items-center justify-center rounded-lg bg-foreground font-mono text-[11px] font-medium text-background">dn</span>
             <span className="text-[15px] font-semibold tracking-tight">DocNano</span>
-            <span className="hidden rounded-md border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">0.2.0</span>
+            <span className="hidden rounded-md border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">0.3.0</span>
           </Link>
           <nav aria-label="Main navigation" className="flex items-center gap-1 overflow-x-auto text-[13px]">
             {links.map((item) => {

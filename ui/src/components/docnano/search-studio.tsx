@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DocumentReader } from "@/components/docnano/document-reader";
-import { fetchDocument, searchDocuments, storedAsResult, type StoredDocument, type StoredDocumentDetail } from "@/lib/docnano/parse-client";
+import { cleanPreview, fetchDocument, fileNameFromPath, searchDocuments, storedAsResult, type StoredDocument, type StoredDocumentDetail } from "@/lib/docnano/parse-client";
 
 export function SearchStudio() {
   const router = useRouter();
@@ -53,12 +53,12 @@ export function SearchStudio() {
   const result = stored && stored.status === "done" ? storedAsResult(stored) : null;
 
   return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col">
-      <div className="border-b border-rule px-5 py-6 md:px-6">
-        <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-primary">Search</p>
-        <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.03em]">Find a phrase inside every local parse.</h1>
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
+      <div className="border-b border-rule px-5 py-4 md:px-6">
+        <h1 className="text-[20px] font-semibold tracking-[-0.03em]">Search</h1>
+        <p className="mt-0.5 text-[12.5px] text-muted-foreground">Find a phrase in the recovered text of your library.</p>
         <form
-          className="mt-4 flex max-w-2xl gap-2"
+          className="mt-3 flex max-w-2xl gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void runSearch(query);
@@ -69,9 +69,9 @@ export function SearchStudio() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search recovered text"
-            className="min-w-0 flex-1 rounded-xl border border-rule bg-card px-3 py-2.5 text-[14px]"
+            className="min-w-0 flex-1 rounded-xl border border-rule bg-card px-3 py-2 text-[14px]"
           />
-          <button type="submit" className="rounded-xl bg-primary px-4 py-2.5 text-[13px] font-medium text-primary-foreground">
+          <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground">
             {busy ? "Searching…" : "Search"}
           </button>
         </form>
@@ -82,15 +82,20 @@ export function SearchStudio() {
         <aside className="overflow-auto border-b border-rule bg-card lg:border-b-0 lg:border-r">
           {results.length === 0 ? (
             <p className="px-4 py-6 text-[13px] text-muted-foreground">
-              {query.trim() ? "No stored document matched that phrase." : "Parse documents first, then search their recovered text."}
+              {query.trim() ? "No stored document matched that phrase." : "Type a phrase, then choose a match to read it."}
             </p>
           ) : (
             <ul>
               {results.map((row) => (
                 <li key={row.id} className="border-b border-rule">
                   <button type="button" onClick={() => void openResult(row.id)} className="w-full px-4 py-3 text-left hover:bg-secondary/50">
-                    <span className="block truncate text-[13px] font-medium">{row.filePath}</span>
-                    <span className="mt-1 block text-[12.5px] leading-relaxed text-muted-foreground">{row.snippet || row.preview}</span>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-medium" title={row.filePath}>
+                        {fileNameFromPath(row.filePath)}
+                      </span>
+                      {row.duplicateOf ? <span className="shrink-0 text-[11px] text-muted-foreground">Already in library</span> : null}
+                    </span>
+                    <span className="mt-1 block text-[12.5px] leading-relaxed text-muted-foreground">{cleanPreview(row.snippet || row.preview)}</span>
                   </button>
                 </li>
               ))}
@@ -98,8 +103,8 @@ export function SearchStudio() {
           )}
         </aside>
         <DocumentReader
-          title={stored?.filePath ?? "Search"}
-          statusLabel="Search result"
+          title={stored?.filePath ?? "No document selected"}
+          statusLabel=""
           error={stored?.error ?? null}
           result={result}
           elapsedMs={stored?.elapsedMs ?? null}
@@ -107,6 +112,7 @@ export function SearchStudio() {
           busyHint="Choose a match to read the document."
           page={page}
           onPageChange={setPage}
+          onOpenDocument={(id) => void openResult(id)}
         />
       </div>
     </div>

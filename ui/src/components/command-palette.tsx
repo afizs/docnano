@@ -6,8 +6,9 @@ import { cn } from "@/lib/utils";
 
 const commands = [
   { href: "/", label: "Home", hint: "Launch DocNano" },
+  { href: "/dashboard", label: "Dashboard", hint: "Library totals and document details" },
   { href: "/parser", label: "Workbench", hint: "Parse files and folders" },
-  { href: "/dashboard", label: "Library", hint: "Review stored parses" },
+  { href: "/library", label: "Library", hint: "Review stored parses" },
   { href: "/search", label: "Search", hint: "Find text in the library" },
   { href: "/docs", label: "Documentation", hint: "CLI, API, and local server" },
 ];

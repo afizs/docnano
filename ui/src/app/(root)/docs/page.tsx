@@ -14,7 +14,7 @@ export default function DocsPage() {
     <>
       <DocPageHeader
         title="Documentation"
-        lead="DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text. The 0.2 workbench reads those parses locally: preview, outline, pages, library, and search."
+        lead="DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text on this computer. Drop a file, read the recovered text, and reopen it from the library."
       />
       <div className="mt-8 space-y-12">
         <DocSection id="overview" title="1. Overview & Architecture">
@@ -41,7 +41,7 @@ export default function DocsPage() {
           />
           <Callout tone="note" title="100% Local & Private">
             <p>
-              Documents stay on this machine. Uploads are deleted after parsing. Finished parses are stored in <Code>~/.docnano/docnano.sqlite</Code>.
+              Documents stay on this machine. Originals are kept under <Code>~/.docnano/files</Code> so the workbench can preview them. Finished parses are stored in <Code>~/.docnano/docnano.sqlite</Code>.
             </p>
           </Callout>
         </DocSection>
@@ -59,14 +59,17 @@ export default function DocsPage() {
         <DocSection id="web-ui" title="3. Workbench, Library, and Search">
           <P>Build the static site once, then start the local server:</P>
           <CodeBlock label="bash" code={"(cd ui && pnpm install && pnpm build)\nuv run docnano-ui   # http://127.0.0.1:8501/"} />
-          <P>The app now has four working surfaces:</P>
+          <P>The app now has five working surfaces:</P>
           <UL
             items={[
               <>
-                <Code>/parser</Code> — Workbench. Drop files or folders, try a bundled sample, preview Markdown, and inspect outline, pages, words, and tables.
+                <Code>/parser</Code> — Workbench. Choose a file or sample, parse it, then read the recovered text. Side by side checks it against the original file.
               </>,
               <>
-                <Code>/dashboard</Code> or <Code>/library</Code> — Local library of stored parses, with delete, export zip, and a reader.
+                <Code>/dashboard</Code> — Library totals, recent documents, and a drilldown with full parse details.
+              </>,
+              <>
+                <Code>/library</Code> — Saved parses. Open a document, export the library, or use the inbox to add files automatically. Files that match an earlier parse are marked “Already in library.”
               </>,
               <>
                 <Code>/search</Code> — Full-text search across recovered document text.
@@ -81,11 +84,17 @@ export default function DocsPage() {
             rows={[
               [<Code key="health">/api/health</Code>, "GET", "Health, version, CPU count, and worker count"],
               [<Code key="stats">/api/stats</Code>, "GET", "Library totals: documents, pages, words, and parse time"],
-              [<Code key="parse">/api/parse</Code>, "POST", "Parse one upload and return text, pages, outline, insights, and metadata"],
+              [<Code key="parse">/api/parse</Code>, "POST", "Parse one upload and return text, pages, outline, insights, tables, and duplicate status"],
               [<Code key="samples">/api/samples</Code>, "GET", "Bundled sample documents"],
+              [<Code key="sample-file">/api/samples/{"{id}"}/file</Code>, "GET", "Original bundled sample file for preview"],
               [<Code key="sample-parse">/api/samples/{"{id}"}/parse</Code>, "POST", "Parse a bundled sample on the server"],
-              [<Code key="documents">/api/documents</Code>, "GET", "Stored library rows"],
-              [<Code key="document">/api/documents/{"{id}"}</Code>, "GET", "One stored parse, including recovered pages and outline"],
+              [<Code key="inbox">/api/inbox</Code>, "GET", "Drop-in inbox path, pending files, watch folders, and recent inbox parses"],
+              [<Code key="inbox-scan">/api/inbox/scan</Code>, "POST", "Scan the inbox and watched folders immediately"],
+              [<Code key="watch">/api/watch</Code>, "POST", "Watch an absolute folder path"],
+              [<Code key="unwatch">/api/watch</Code>, "DELETE", "Stop watching a folder"],
+              [<Code key="documents">/api/documents</Code>, "GET", "Stored library rows, including duplicate and original flags"],
+              [<Code key="document">/api/documents/{"{id}"}</Code>, "GET", "One stored parse, including recovered pages, outline, and tables"],
+              [<Code key="original">/api/documents/{"{id}"}/original</Code>, "GET", "Original uploaded or sample file for side-by-side preview"],
               [<Code key="delete-one">/api/documents/{"{id}"}</Code>, "DELETE", "Delete one stored parse"],
               [<Code key="search">/api/search?q=</Code>, "GET", "Full-text search over stored parses"],
               [<Code key="export">/api/documents/export</Code>, "GET", "Download the library as a zip of recovered files"],
@@ -149,11 +158,14 @@ uv run docnano samples -f json -o parsed-samples --extract-links`}
           <DocTable
             head={["Module", "Purpose"]}
             rows={[
-              [<Code key="init">docnano.__init__</Code>, "Public exports and version 0.2.0"],
+              [<Code key="init">docnano.__init__</Code>, "Public exports and version 0.3.0"],
               [<Code key="core">docnano.core</Code>, "DocNano class and folder parsing"],
-              [<Code key="serialize">docnano.serialize</Code>, "Turns a LiteParse result into pages, outline, and insights"],
+              [<Code key="serialize">docnano.serialize</Code>, "Turns a LiteParse result into pages, outline, insights, and tables"],
+              [<Code key="tables">docnano.tables</Code>, "Structured tables from layout blocks or Markdown"],
+              [<Code key="files">docnano.files</Code>, "Original file storage, hashes, and inbox paths"],
+              [<Code key="inbox">docnano.inbox</Code>, "Drop-in inbox polling and watch-folder config"],
               [<Code key="insights">docnano.insights</Code>, "Word, heading, table, and preview stats"],
-              [<Code key="store">docnano.store</Code>, "SQLite library, full-text search, and export rows"],
+              [<Code key="store">docnano.store</Code>, "SQLite library, duplicates, full-text search, and export rows"],
               [<Code key="cli">docnano.cli</Code>, "Command line interface"],
               [<Code key="server">docnano.server</Code>, "Local API and static UI"],
             ]}

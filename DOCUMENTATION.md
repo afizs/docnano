@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-DocNano is a local document intelligence workbench for parsing PDFs, images, and Office files into Markdown, JSON, or plain text. Version 0.2 adds a reading UI, a searchable SQLite library, document insights, and richer parse payloads. Everything runs locally on the CPU, with no external API calls. It wraps two components:
+DocNano is a local document intelligence workbench for parsing PDFs, images, and Office files into Markdown, JSON, or plain text. Version 0.3 adds side-by-side original preview, structured tables, a drop-in inbox with watch folders, and duplicate detection. Everything runs locally on the CPU, with no external API calls. It wraps two components:
 
 - [LiteParse](https://github.com/run-llama/liteparse) — the document parsing engine (layout and table recovery).
 - [OCRia-nano-1.5](https://huggingface.co/llamaindex/OCRia-nano-1.5) — the OCR model, loaded in LiteParse as the `ocria-nano` backend.
@@ -17,7 +17,7 @@ DocNano exposes the engine through three interfaces:
 
 Claimed features: 100% local and private, learned layout and table recovery, multilingual OCR, and a local reading library.
 
-- **Version:** 0.2.0
+- **Version:** 0.3.0
 - **Author:** Afiz (afizshaik@in.ibm.com)
 - **Python:** `>=3.12` (`.python-version` and the `.venv` use 3.12)
 - **Package manager / build:** [`uv`](https://docs.astral.sh/uv/) with the `uv_build` backend

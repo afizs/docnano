@@ -16,12 +16,14 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from docnano import __version__
 from docnano.core import ALLOWED_SUFFIXES, DocNano, available_cpus, ensure_model, resolve_workers
+from docnano.files import content_hash, find_original, media_type_for, preview_kind, save_original
+from docnano.inbox import InboxWatcher, add_watch_folder, remove_watch_folder
 from docnano.serialize import serialize_result
 from docnano.store import (
     clear_documents,
@@ -68,6 +70,7 @@ _parsers: dict[tuple, DocNano] = {}
 _parsers_lock = threading.Lock()
 _parse_slots = threading.BoundedSemaphore(1)
 _worker_count = 1
+_watcher: InboxWatcher | None = None
 
 
 def _batch_size(raw: object) -> int:
@@ -150,7 +153,7 @@ def _parse_file(
     with _parse_slots:
         result = _get_parser(
             output_format,
-            extract_blocks,
+            True,
             extract_images,
             extract_links,
             keep_headers_footers,
@@ -184,13 +187,18 @@ def _public_payload(payload: dict, elapsed_ms: int, document_id: int | None, rel
         "page_texts": payload.get("page_texts") or [],
         "outline": payload.get("outline") or [],
         "insights": payload.get("insights") or {},
+        "tables": payload.get("tables") or [],
         "meta": payload.get("meta") or {},
         "images": payload.get("images") or [],
+        "duplicate_of": payload.get("duplicate_of"),
+        "has_original": bool(payload.get("has_original")),
+        "preview_kind": payload.get("preview_kind"),
     }
     if payload.get("blocks"):
         body["blocks"] = payload["blocks"]
     if document_id is not None:
         body["id"] = document_id
+        body["original_url"] = f"/api/documents/{document_id}/original"
     if relative_path:
         body["relative_path"] = relative_path
     return body
@@ -205,9 +213,13 @@ def _store_payload(
     payload: dict | None,
     error: str | None,
     size_bytes: int | None,
+    original: bytes | None = None,
+    suffix: str = "",
+    source: str = "upload",
 ) -> int | None:
     try:
-        return save_document(
+        digest = content_hash(original) if original else None
+        document_id = save_document(
             file_path=file_path,
             output_format=output_format,
             status=status,
@@ -220,7 +232,14 @@ def _store_payload(
             outline=None if payload is None else payload.get("outline"),
             page_texts=None if payload is None else payload.get("page_texts"),
             meta=None if payload is None else payload.get("meta"),
+            tables=None if payload is None else payload.get("tables"),
+            content_sha256=digest,
+            original_suffix=suffix or None,
+            source=source,
         )
+        if original and suffix:
+            save_original(document_id, original, suffix)
+        return document_id
     except Exception:
         logger.exception("Could not store the parse")
         return None
@@ -254,6 +273,7 @@ async def parse(request: Request) -> JSONResponse:
         return _error("Invalid request.", 400)
 
     suffix = Path(getattr(upload, "filename", "") or "").suffix.lower()
+    original_bytes: bytes | None = None
     if suffix not in ALLOWED_SUFFIXES:
         return _error("Unsupported file type.", 415)
     if (getattr(upload, "size", 0) or 0) > MAX_UPLOAD_BYTES:
@@ -275,6 +295,7 @@ async def parse(request: Request) -> JSONResponse:
         with tempfile.TemporaryDirectory(prefix="docnano-") as tmp:
             target = Path(tmp) / f"upload{suffix}"
             payload_bytes = await upload.read()  # type: ignore[union-attr]
+            original_bytes = payload_bytes
             if size_bytes is None:
                 size_bytes = len(payload_bytes)
             target.write_bytes(payload_bytes)
@@ -302,6 +323,9 @@ async def parse(request: Request) -> JSONResponse:
             payload=None,
             error="The document could not be parsed.",
             size_bytes=size_bytes,
+            original=original_bytes,
+            suffix=suffix,
+            source="upload",
         )
         return _error("The document could not be parsed.", 500)
 
@@ -314,7 +338,15 @@ async def parse(request: Request) -> JSONResponse:
         payload=payload,
         error=None,
         size_bytes=size_bytes,
+        original=original_bytes,
+        suffix=suffix,
+        source="upload",
     )
+    stored = await run_in_threadpool(get_document, document_id) if document_id else None
+    if stored:
+        payload["duplicate_of"] = stored.get("duplicate_of")
+        payload["has_original"] = stored.get("has_original")
+        payload["preview_kind"] = preview_kind(find_original(document_id)) if document_id else None
     return JSONResponse(_public_payload(payload, elapsed_ms, document_id, relative_path))
 
 
@@ -328,6 +360,10 @@ async def document(request: Request) -> JSONResponse:
     row = await run_in_threadpool(get_document, document_id)
     if row is None:
         return _error("Document not found.", 404)
+    path = await run_in_threadpool(find_original, document_id)
+    row["has_original"] = path is not None
+    row["preview_kind"] = preview_kind(path)
+    row["original_url"] = f"/api/documents/{document_id}/original"
     return JSONResponse(row)
 
 
@@ -358,6 +394,81 @@ async def stats(_: Request) -> JSONResponse:
     payload["cpus"] = available_cpus()
     payload["workers"] = _worker_count
     return JSONResponse(payload)
+
+
+def _original_response(path: Path) -> FileResponse:
+    return FileResponse(
+        path,
+        media_type=media_type_for(path),
+        filename=path.name,
+        content_disposition_type="inline",
+    )
+
+
+async def sample_file(request: Request) -> Response:
+    sample = _sample(str(request.path_params["sample_id"]))
+    if sample is None:
+        return _error("Sample not found.", 404)
+    path = SAMPLES_DIR / sample["file"]
+    if not path.is_file():
+        return _error("Sample file is missing.", 404)
+    return _original_response(path)
+
+
+async def document_original(request: Request) -> Response:
+    document_id = int(request.path_params["document_id"])
+    row = await run_in_threadpool(get_document, document_id)
+    if row is None:
+        return _error("Document not found.", 404)
+    path = await run_in_threadpool(find_original, document_id)
+    if path is None or not path.is_file():
+        return _error("Original file is not stored for this parse.", 404)
+    return _original_response(path)
+
+
+async def inbox_status(_: Request) -> JSONResponse:
+    if _watcher is None:
+        return JSONResponse({"inbox": None, "watching": [], "folders": [], "pending": 0, "recent": []})
+    payload = await run_in_threadpool(_watcher.status)
+    return JSONResponse(payload)
+
+
+async def inbox_scan(_: Request) -> JSONResponse:
+    if _watcher is None:
+        return _error("Inbox watcher is not running.", 503)
+    handled = await run_in_threadpool(_watcher.scan_once)
+    payload = await run_in_threadpool(_watcher.status)
+    payload["handled"] = handled
+    return JSONResponse(payload)
+
+
+async def watch_folder(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Invalid request.", 400)
+    folder = str((body or {}).get("path") or "").strip() if isinstance(body, dict) else ""
+    if not folder:
+        return _error("Folder path is required.", 400)
+    try:
+        folders = await run_in_threadpool(add_watch_folder, folder)
+    except FileNotFoundError as exc:
+        return _error(str(exc), 404)
+    return JSONResponse({"folders": folders})
+
+
+async def unwatch_folder(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except Exception:
+        return _error("Invalid request.", 400)
+    folder = str((body or {}).get("path") or "").strip() if isinstance(body, dict) else ""
+    if not folder:
+        folder = str(request.query_params.get("path") or "").strip()
+    if not folder:
+        return _error("Folder path is required.", 400)
+    folders = await run_in_threadpool(remove_watch_folder, folder)
+    return JSONResponse({"folders": folders})
 
 
 async def samples(_: Request) -> JSONResponse:
@@ -424,7 +535,15 @@ async def parse_sample(request: Request) -> JSONResponse:
         payload=payload,
         error=None,
         size_bytes=path.stat().st_size,
+        original=path.read_bytes(),
+        suffix=path.suffix.lower(),
+        source="sample",
     )
+    stored = await run_in_threadpool(get_document, document_id) if document_id else None
+    if stored:
+        payload["duplicate_of"] = stored.get("duplicate_of")
+        payload["has_original"] = stored.get("has_original")
+        payload["preview_kind"] = preview_kind(path)
     response = _public_payload(payload, elapsed_ms, document_id, sample["file"])
     response["sample_id"] = sample["id"]
     return JSONResponse(response)
@@ -450,15 +569,46 @@ async def export_library(_: Request) -> Response:
     )
 
 
-def create_app(static_dir: Path | None = None, workers: int | str | None = "auto") -> Starlette:
-    global _parse_slots, _worker_count
+def _inbox_parse(path: Path, source: str) -> dict:
+    started = time.perf_counter()
+    payload = _parse_file(path, "markdown", True, False, True, False, None, 1)
+    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    data = path.read_bytes()
+    document_id = _store_payload(
+        file_path=str(path),
+        output_format="markdown",
+        status="done",
+        elapsed_ms=elapsed_ms,
+        payload=payload,
+        error=None,
+        size_bytes=len(data),
+        original=data,
+        suffix=path.suffix.lower(),
+        source=source,
+    )
+    stored = get_document(document_id) if document_id else None
+    payload["id"] = document_id
+    if stored:
+        payload["duplicate_of"] = stored.get("duplicate_of")
+    return payload
+
+
+def create_app(static_dir: Path | None = None, workers: int | str | None = "auto", watch: bool = True) -> Starlette:
+    global _parse_slots, _worker_count, _watcher
     _worker_count = resolve_workers(workers)
     _parse_slots = threading.BoundedSemaphore(_worker_count)
 
     @asynccontextmanager
     async def lifespan(_: Starlette):
+        global _watcher
         init_db()
+        if watch:
+            _watcher = InboxWatcher(_inbox_parse)
+            _watcher.start()
         yield
+        if _watcher is not None:
+            _watcher.stop()
+            _watcher = None
         _close_parsers()
 
     routes: list = [
@@ -466,12 +616,18 @@ def create_app(static_dir: Path | None = None, workers: int | str | None = "auto
         Route("/api/stats", stats),
         Route("/api/search", search),
         Route("/api/samples", samples),
+        Route("/api/samples/{sample_id}/file", sample_file, methods=["GET"]),
         Route("/api/samples/{sample_id}/parse", parse_sample, methods=["POST"]),
         Route("/api/parse", parse, methods=["POST"]),
+        Route("/api/inbox", inbox_status, methods=["GET"]),
+        Route("/api/inbox/scan", inbox_scan, methods=["POST"]),
+        Route("/api/watch", watch_folder, methods=["POST"]),
+        Route("/api/watch", unwatch_folder, methods=["DELETE"]),
         Route("/api/documents", documents, methods=["GET"]),
         Route("/api/documents", wipe_documents, methods=["DELETE"]),
         Route("/api/documents/export", export_library, methods=["GET"]),
         Route("/api/documents/{document_id:int}", document, methods=["GET"]),
+        Route("/api/documents/{document_id:int}/original", document_original, methods=["GET"]),
         Route("/api/documents/{document_id:int}", remove_document, methods=["DELETE"]),
     ]
     directory = static_dir or DEFAULT_STATIC_DIR

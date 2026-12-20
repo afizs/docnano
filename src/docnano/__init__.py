@@ -3,7 +3,7 @@
 from docnano.core import DocNano, available_cpus, parse_document, parse_paths, resolve_workers
 from docnano.insights import document_insights
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "DocNano",
     "available_cpus",

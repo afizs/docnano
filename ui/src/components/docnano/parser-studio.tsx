@@ -3,6 +3,7 @@
 import { FileUp, FolderUp, Minus, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { DocumentReader } from "@/components/docnano/document-reader";
+import { InboxPanel } from "@/components/docnano/inbox-panel";
 import { InsightsPanel } from "@/components/docnano/insights-panel";
 import { useParseSession } from "@/components/docnano/parse-session";
 import {
@@ -10,6 +11,7 @@ import {
   collectFromDataTransfer,
   collectFromFileList,
   fetchSamples,
+  fileNameFromPath,
   formatBytes,
   formatDuration,
   type FolderGroup,
@@ -114,7 +116,7 @@ export function ParserStudio() {
 
   return (
     <div
-      className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-background"
+      className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden bg-background"
       onDragOver={(event) => {
         event.preventDefault();
         if (!busy) setDragging(true);
@@ -122,96 +124,107 @@ export function ParserStudio() {
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
     >
-      <div className="flex flex-wrap items-center gap-2 border-b border-rule bg-card/80 px-3 py-2.5 md:px-4">
-        <label className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]", busy && "pointer-events-none opacity-50")}>
-          <FileUp className="size-3.5" />
-          Add files
-          <input
-            ref={filesInput}
-            type="file"
-            accept={acceptedTypes}
-            multiple
+      <input
+        ref={filesInput}
+        type="file"
+        accept={acceptedTypes}
+        multiple
+        disabled={busy}
+        className="sr-only"
+        onChange={(event) => {
+          addCollected(collectFromFileList(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
+      <input
+        ref={(node) => {
+          folderInput.current = node;
+          if (!node) return;
+          node.setAttribute("webkitdirectory", "");
+          node.setAttribute("directory", "");
+        }}
+        type="file"
+        multiple
+        disabled={busy}
+        className="sr-only"
+        onChange={(event) => {
+          addCollected(collectFromFileList(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
+
+      {jobs.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-rule bg-card/80 px-3 py-2.5 md:px-4">
+          <button
+            type="button"
             disabled={busy}
-            className="sr-only"
-            onChange={(event) => {
-              addCollected(collectFromFileList(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
-        </label>
-        <label className={cn("inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]", busy && "pointer-events-none opacity-50")}>
-          <FolderUp className="size-3.5" />
-          Add folder
-          <input
-            ref={(node) => {
-              folderInput.current = node;
-              if (!node) return;
-              node.setAttribute("webkitdirectory", "");
-              node.setAttribute("directory", "");
-            }}
-            type="file"
-            multiple
+            onClick={() => filesInput.current?.click()}
+            className={cn("inline-flex items-center gap-1.5 rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]", busy && "pointer-events-none opacity-50")}
+          >
+            <FileUp className="size-3.5" />
+            Add files
+          </button>
+          <button
+            type="button"
             disabled={busy}
-            className="sr-only"
-            onChange={(event) => {
-              addCollected(collectFromFileList(event.target.files ?? []));
-              event.target.value = "";
-            }}
-          />
-        </label>
-        <div className="flex w-fit gap-1 rounded-lg border border-rule bg-background p-0.5" role="group" aria-label="Output format">
-          {formats.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              disabled={busy}
-              aria-pressed={item.value === options.format}
-              onClick={() => setOptions({ ...options, format: item.value })}
-              className={cn(
-                "rounded-md px-2 py-1 text-[12px] disabled:opacity-50",
-                item.value === options.format ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <button type="button" aria-expanded={optionsOpen} onClick={() => setOptionsOpen((open) => !open)} className="rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]">
-          Options
-        </button>
-        <p className="text-[12px] text-muted-foreground">
-          {jobs.length === 0 ? "Drop documents or try a sample" : `${finished}/${jobs.length} files`}
-          {failedCount > 0 ? ` · ${failedCount} failed` : ""}
-          {runMs != null ? ` · ${formatDuration(runMs)}` : ""}
-        </p>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {failedCount > 0 && !busy ? (
-            <button type="button" onClick={() => void retryFailed()} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-muted-foreground hover:bg-secondary">
-              <RotateCcw className="size-3.5" /> Retry failed
-            </button>
-          ) : null}
-          {jobs.length > 0 ? (
+            onClick={() => folderInput.current?.click()}
+            className={cn("inline-flex items-center gap-1.5 rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]", busy && "pointer-events-none opacity-50")}
+          >
+            <FolderUp className="size-3.5" />
+            Add folder
+          </button>
+          <div className="flex w-fit gap-1 rounded-lg border border-rule bg-background p-0.5" role="group" aria-label="Output format">
+            {formats.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                disabled={busy}
+                aria-pressed={item.value === options.format}
+                onClick={() => setOptions({ ...options, format: item.value })}
+                className={cn(
+                  "rounded-md px-2 py-1 text-[12px] disabled:opacity-50",
+                  item.value === options.format ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" aria-expanded={optionsOpen} onClick={() => setOptionsOpen((open) => !open)} className="rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]">
+            Options
+          </button>
+          <p className="text-[12px] text-muted-foreground">
+            {`${finished}/${jobs.length} files`}
+            {failedCount > 0 ? ` · ${failedCount} failed` : ""}
+            {runMs != null ? ` · ${formatDuration(runMs)}` : ""}
+          </p>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {failedCount > 0 && !busy ? (
+              <button type="button" onClick={() => void retryFailed()} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-muted-foreground hover:bg-secondary">
+                <RotateCcw className="size-3.5" /> Retry failed
+              </button>
+            ) : null}
             <button type="button" onClick={clearAll} disabled={busy} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-muted-foreground hover:bg-secondary disabled:opacity-50">
               <X className="size-3.5" /> Clear
             </button>
-          ) : null}
-          {busy ? (
-            <button type="button" onClick={cancel} className="rounded-lg border border-rule px-3 py-1.5 text-[12.5px]">
-              Cancel
+            {busy ? (
+              <button type="button" onClick={cancel} className="rounded-lg border border-rule px-3 py-1.5 text-[12.5px]">
+                Cancel
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void run()}
+              disabled={queuedCount === 0 || busy}
+              className="rounded-lg bg-primary px-3 py-1.5 text-[12.5px] font-medium text-primary-foreground disabled:opacity-50"
+            >
+              {busy ? "Reading…" : queuedCount > 1 ? `Parse ${queuedCount} files` : queuedCount === 1 ? "Parse" : "Parsed"}
             </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void run()}
-            disabled={queuedCount === 0 || busy}
-            className="rounded-lg bg-primary px-3 py-1.5 text-[12.5px] font-medium text-primary-foreground disabled:opacity-50"
-          >
-            {busy ? "Reading…" : queuedCount > 1 ? `Parse ${queuedCount} files` : "Parse"}
-          </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
-      {optionsOpen ? (
+      {jobs.length > 0 && optionsOpen ? (
         <div className="flex flex-wrap items-center gap-4 border-b border-rule bg-card px-4 py-2.5 text-[12px] text-muted-foreground">
           {(
             [
@@ -270,37 +283,64 @@ export function ParserStudio() {
       {notice ? <p className="border-b border-rule px-4 py-2 text-[12px] text-muted-foreground">{notice}</p> : null}
 
       {jobs.length === 0 ? (
-        <div className={cn("flex flex-1 items-center justify-center px-6 py-12", dragging && "bg-accent/30")}>
+        <div className={cn("flex min-h-0 flex-1 items-start justify-center overflow-auto px-6 py-10", dragging && "bg-accent/30")}>
           <div className="w-full max-w-3xl">
-            <div className="rounded-2xl border border-dashed border-rule bg-card px-6 py-12 text-center shadow-sm">
-              <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-primary">Workbench</p>
-              <h1 className="mt-3 text-[32px] font-semibold tracking-[-0.03em]">Drop a document. Read it like a book.</h1>
+            <div className="rounded-2xl border border-dashed border-rule bg-card px-6 py-10 text-center shadow-sm">
+              <h1 className="text-[28px] font-semibold tracking-[-0.03em]">Parse a document</h1>
               <p className="mx-auto mt-3 max-w-xl text-[14.5px] leading-relaxed text-muted-foreground">
-                DocNano recovers layout, tables, and outline on this machine. Preview the Markdown, jump by page, and keep every parse in your local library.
+                Drop a file here, or choose one. DocNano reads it on this computer and turns it into readable text.
               </p>
-              <p className="mt-4 text-[12px] text-muted-foreground">PDF, PNG, JPG, DOCX, PPTX, XLSX · 50 MB each · ⌘↵ to parse</p>
-            </div>
-            <div className="mt-5 grid gap-3 md:grid-cols-3">
-              {samples.map((sample) => (
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
                 <button
-                  key={sample.id}
                   type="button"
-                  disabled={!sample.available || busy}
-                  onClick={() => void parseBundledSample(sample)}
-                  className="rounded-xl border border-rule bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-accent/40 disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => filesInput.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-[13px] font-medium text-primary-foreground disabled:opacity-50"
                 >
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-primary">
-                    <Sparkles className="size-3" /> Sample
-                  </span>
-                  <span className="mt-2 block text-[14px] font-medium">{sample.title}</span>
-                  <span className="mt-1 block text-[12.5px] leading-relaxed text-muted-foreground">{sample.blurb}</span>
+                  <FileUp className="size-3.5" />
+                  Choose files
                 </button>
-              ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => folderInput.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rule bg-background px-3.5 py-2 text-[13px] disabled:opacity-50"
+                >
+                  <FolderUp className="size-3.5" />
+                  Choose a folder
+                </button>
+              </div>
+              <p className="mt-4 text-[12px] text-muted-foreground">PDF, PNG, JPG, DOCX, PPTX, XLSX · up to 50 MB</p>
+            </div>
+
+            <div className="mt-8">
+              <h2 className="text-[13px] font-medium">Or try a sample</h2>
+              <div className="mt-3 grid gap-3 md:grid-cols-3">
+                {samples.map((sample) => (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    disabled={!sample.available || busy}
+                    onClick={() => void parseBundledSample(sample)}
+                    className="rounded-xl border border-rule bg-card p-4 text-left transition-colors hover:border-primary/40 hover:bg-accent/40 disabled:opacity-50"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-primary">
+                      <Sparkles className="size-3" /> Sample
+                    </span>
+                    <span className="mt-2 block text-[14px] font-medium">{sample.title}</span>
+                    <span className="mt-1 block text-[12.5px] leading-relaxed text-muted-foreground">{sample.blurb}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-8">
+              <InboxPanel onOpenDocument={undefined} />
             </div>
           </div>
         </div>
       ) : (
-        <div className={cn("grid min-h-0 flex-1 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_280px]", dragging && "bg-accent/20")}>
+        <div className={cn("grid min-h-0 flex-1 overflow-hidden lg:grid-cols-[280px_minmax(0,1fr)_280px]", dragging && "bg-accent/20")}>
           <aside className="flex min-h-0 flex-col border-b border-rule bg-card lg:border-b-0 lg:border-r">
             <div className="border-b border-rule px-3 py-2">
               <input
@@ -315,7 +355,7 @@ export function ParserStudio() {
             <div className="min-h-0 flex-1 overflow-auto">
               {groups.map((group: FolderGroup) => (
                 <section key={group.id}>
-                  <div className="flex items-center justify-between px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+                  <div className="flex items-center justify-between px-3 py-2 text-[11px] text-muted-foreground">
                     <span className="truncate">{group.name}</span>
                     <span>
                       {group.finished}/{group.total}
@@ -326,7 +366,7 @@ export function ParserStudio() {
                       .filter((job) => visibleJobs.includes(job))
                       .map((job) => {
                         const active = selected?.id === job.id;
-                        const name = job.relativePath.split("/").pop() || job.relativePath;
+                        const name = fileNameFromPath(job.relativePath);
                         return (
                           <li key={job.id}>
                             <button
@@ -335,15 +375,18 @@ export function ParserStudio() {
                               className={cn("flex w-full flex-col gap-1 border-t border-rule px-3 py-2.5 text-left", active ? "bg-accent/70" : "hover:bg-secondary/50")}
                             >
                               <span className="flex items-center justify-between gap-2">
-                                <span className="truncate text-[13px]">{name}</span>
+                                <span className="truncate text-[13px]" title={job.relativePath}>
+                                  {name}
+                                </span>
                                 <span className={cn("shrink-0 text-[11px]", job.status === "failed" ? "text-destructive" : job.status === "parsing" ? "text-primary" : "text-muted-foreground")}>
                                   {statusLabel[job.status]}
                                 </span>
                               </span>
                               <span className="text-[11px] text-muted-foreground">
                                 {formatBytes(job.size)}
-                                {job.pages != null ? ` · ${job.pages}p` : ""}
+                                {job.pages != null ? ` · ${job.pages} ${job.pages === 1 ? "page" : "pages"}` : ""}
                                 {job.result?.insights ? ` · ${job.result.insights.words} words` : ""}
+                                {job.result?.duplicateOf ? " · already in library" : ""}
                               </span>
                             </button>
                           </li>

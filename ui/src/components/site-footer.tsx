@@ -16,7 +16,7 @@ export async function SiteFooter({ lang: _lang }: SiteFooterProps) {
               dn
             </span>
             <span className="text-[15px] font-semibold tracking-tight">DocNano</span>
-            <span className="rounded-sm border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">0.2.0</span>
+            <span className="rounded-sm border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">0.3.0</span>
           </div>
           <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-muted-foreground">
             A local document intelligence workbench: parse privately, read recovered Markdown, and search a library that stays on this machine.
@@ -47,6 +47,11 @@ export async function SiteFooter({ lang: _lang }: SiteFooterProps) {
             </li>
             <li>
               <Link href="/dashboard" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
+                <FileCode className="size-3.5" /> Dashboard
+              </Link>
+            </li>
+            <li>
+              <Link href="/library" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
                 <FileCode className="size-3.5" /> Library
               </Link>
             </li>

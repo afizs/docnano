@@ -2,13 +2,14 @@
 
 A fast, local document intelligence workbench built with [LiteParse](https://github.com/run-llama/liteparse) and [OCRia-nano-1.5](https://huggingface.co/llamaindex/OCRia-nano-1.5).
 
-DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text on your CPU. Version 0.2 adds a reading workbench, a searchable local library, document insights, and richer parse output.
+DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text on your CPU. Version 0.3 adds side-by-side original preview, structured table extraction, a drop-in inbox with watch folders, and duplicate detection across the local library.
 
 ## Features
 
 - **100% local and private.** No API keys, no cloud uploads, no GPU required.
-- **Workbench.** Drop files or folders, parse in micro-batches, then preview Markdown, jump by page, and inspect outline, words, headings, and tables.
-- **Local library.** Finished parses are stored in `~/.docnano/docnano.sqlite`. Reopen, delete, or export them as a zip.
+- **Workbench.** Drop files or folders, parse in micro-batches, then preview Markdown, compare the original PDF, and inspect outline, words, headings, and extracted tables.
+- **Local library.** Finished parses and their original files are stored under `~/.docnano`. Reopen, delete, or export them as a zip. Duplicate parses are flagged against earlier matches.
+- **Inbox and watch folders.** Copy files into `~/.docnano/inbox`, or watch another folder. New documents are parsed locally and added to the library.
 - **Search.** Find a phrase across recovered document text.
 - **Samples.** Try the invoice, the Attention paper, or the NVIDIA 10-K from the workbench.
 - **CLI and Python API.** Parse a file or folder, request a JSON summary, and limit pages with `--pages`.

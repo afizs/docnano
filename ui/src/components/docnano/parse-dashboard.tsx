@@ -4,15 +4,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { DocumentReader } from "@/components/docnano/document-reader";
+import { InboxPanel } from "@/components/docnano/inbox-panel";
 import { InsightsPanel } from "@/components/docnano/insights-panel";
 import { useParseSession } from "@/components/docnano/parse-session";
 import {
   clearDocuments,
+  cleanPreview,
   deleteDocument,
   fetchDocument,
   fetchDocuments,
   fetchLibraryStats,
-  formatDuration,
+  fileNameFromPath,
+  formatWhen,
+  sourceLabel,
   storedAsResult,
   type LibraryStats,
   type StoredDocument,
@@ -29,7 +33,7 @@ export function ParseDashboard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "done" | "failed">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "done" | "failed" | "duplicates">("all");
   const [page, setPage] = useState(1);
   const [listPage, setListPage] = useState(0);
   const pageSize = 40;
@@ -37,7 +41,8 @@ export function ParseDashboard() {
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return history.filter((row) => {
-      if (statusFilter !== "all" && row.status !== statusFilter) return false;
+      if (statusFilter === "duplicates" && row.duplicateOf == null) return false;
+      if (statusFilter !== "all" && statusFilter !== "duplicates" && row.status !== statusFilter) return false;
       if (!needle) return true;
       return row.filePath.toLowerCase().includes(needle) || (row.preview ?? "").toLowerCase().includes(needle);
     });
@@ -61,6 +66,11 @@ export function ParseDashboard() {
 
   useEffect(() => {
     void refresh();
+    const params = new URLSearchParams(window.location.search);
+    const filter = params.get("filter");
+    if (filter === "failed" || filter === "duplicates" || filter === "done") setStatusFilter(filter);
+    const id = Number(params.get("id"));
+    if (Number.isInteger(id) && id > 0) void openStored(id);
     if (!session.busy) return;
     const timer = window.setInterval(() => void refresh(), 4000);
     return () => window.clearInterval(timer);
@@ -100,24 +110,30 @@ export function ParseDashboard() {
   }
 
   const result = stored && stored.status === "done" ? storedAsResult(stored) : null;
+  const documentCount = stats?.done ?? history.filter((item) => item.status === "done").length;
+  const failedCount = stats?.failed ?? history.filter((item) => item.status === "failed").length;
+  const duplicateCount = stats?.duplicates ?? history.filter((item) => item.duplicateOf != null).length;
 
   return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-rule px-5 py-5 md:px-6">
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-3 md:px-6">
         <div>
-          <p className="font-mono text-[10.5px] uppercase tracking-[0.2em] text-primary">Local library</p>
-          <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.03em]">Every parse, kept on this machine.</h1>
-          <p className="mt-1 max-w-2xl text-[14px] text-muted-foreground">Search by file or recovered text, open a reader, or export the whole library as a zip.</p>
+          <h1 className="text-[20px] font-semibold tracking-[-0.03em]">Library</h1>
+          <p className="mt-0.5 text-[12.5px] text-muted-foreground">
+            {loading
+              ? "Loading stored documents…"
+              : `${documentCount} ${documentCount === 1 ? "document" : "documents"}${failedCount ? ` · ${failedCount} failed` : ""}${duplicateCount ? ` · ${duplicateCount} already in library` : ""}`}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link href="/parser" className="rounded-lg bg-primary px-3 py-2 text-[13px] font-medium text-primary-foreground">
-            Open workbench
+            Parse a document
           </Link>
           <a href="/api/documents/export" className="rounded-lg border border-rule px-3 py-2 text-[13px]">
-            Export zip
+            Export
           </a>
           {history.length > 0 ? (
-            <button type="button" onClick={() => void clearHistory()} className="rounded-lg border border-rule px-3 py-2 text-[13px]">
+            <button type="button" onClick={() => void clearHistory()} className="rounded-lg px-3 py-2 text-[13px] text-muted-foreground hover:bg-secondary">
               Clear library
             </button>
           ) : null}
@@ -127,28 +143,16 @@ export function ParseDashboard() {
       {session.jobs.length > 0 ? (
         <div className="border-b border-rule bg-card px-5 py-3 text-[13px] md:px-6">
           <button type="button" onClick={() => router.push("/parser")} className="text-primary hover:underline">
-            {session.busy ? "A parse is running" : "Current selection"} · {session.finished}/{session.jobs.length} files
+            {session.busy ? "A parse is running" : "You have files waiting in the workbench"} · {session.finished}/{session.jobs.length} files
           </button>
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 px-5 py-4 sm:grid-cols-4 md:px-6">
-        {[
-          ["Documents", stats?.done ?? history.filter((item) => item.status === "done").length],
-          ["Failed", stats?.failed ?? history.filter((item) => item.status === "failed").length],
-          ["Pages", stats?.pages ?? "—"],
-          ["Words", stats?.words ? stats.words.toLocaleString() : "—"],
-        ].map(([label, value]) => (
-          <div key={String(label)} className="rounded-xl border border-rule bg-card px-3 py-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-            <p className="mt-1 text-[22px] font-semibold tabular-nums">{loading ? "—" : value}</p>
-          </div>
-        ))}
-      </div>
+      <InboxPanel compact onParsed={() => void refresh()} onOpenDocument={(id) => void openStored(id)} />
 
-      {notice ? <p className="px-5 text-[13px] text-muted-foreground md:px-6">{notice}</p> : null}
+      {notice ? <p className="px-5 py-2 text-[13px] text-muted-foreground md:px-6">{notice}</p> : null}
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[320px_minmax(0,1fr)_280px]">
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[280px_minmax(0,1fr)_280px]">
         <aside className="flex min-h-0 flex-col border-y border-rule bg-card lg:border-y-0 lg:border-r">
           <div className="flex gap-2 border-b border-rule p-3">
             <input
@@ -158,48 +162,59 @@ export function ParseDashboard() {
                 setQuery(event.target.value);
                 setListPage(0);
               }}
-              placeholder="Filter library"
+              placeholder="Search by name or text"
               className="min-w-0 flex-1 rounded-lg border border-rule bg-background px-2.5 py-1.5 text-[12px]"
             />
             <select
               value={statusFilter}
               onChange={(event) => {
-                setStatusFilter(event.target.value as "all" | "done" | "failed");
+                setStatusFilter(event.target.value as "all" | "done" | "failed" | "duplicates");
                 setListPage(0);
               }}
+              aria-label="Filter library"
               className="rounded-lg border border-rule bg-background px-2 text-[12px]"
             >
-              <option value="all">All</option>
+              <option value="all">All documents</option>
               <option value="done">Ready</option>
               <option value="failed">Failed</option>
+              <option value="duplicates">Already in library</option>
             </select>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
             {loading ? (
               <p className="px-4 py-6 text-[13px] text-muted-foreground">Loading library…</p>
             ) : filtered.length === 0 ? (
-              <p className="px-4 py-6 text-[13px] text-muted-foreground">No stored documents yet.</p>
+              <p className="px-4 py-6 text-[13px] text-muted-foreground">No stored documents yet. Parse a file to add one.</p>
             ) : (
               <ul>
-                {pageRows.map((row) => (
-                  <li key={row.id} className={cn("border-b border-rule", stored?.id === row.id && "bg-accent/50")}>
-                    <button type="button" onClick={() => void openStored(row.id)} className="w-full px-4 py-3 text-left">
-                      <span className="block truncate text-[13px] font-medium">{row.filePath}</span>
-                      <span className="mt-1 block line-clamp-2 text-[12px] text-muted-foreground">{row.preview || row.error || "Stored parse"}</span>
-                      <span className="mt-1 block text-[11px] text-muted-foreground">
-                        {row.status === "failed" ? "Failed" : "Ready"}
-                        {row.pages != null ? ` · ${row.pages}p` : ""}
-                        {row.wordCount != null ? ` · ${row.wordCount} words` : ""}
-                        {row.elapsedMs != null ? ` · ${formatDuration(row.elapsedMs)}` : ""}
-                      </span>
-                    </button>
-                    <div className="px-4 pb-2">
-                      <button type="button" onClick={() => void removeOne(row.id)} className="text-[11px] text-muted-foreground hover:text-destructive">
-                        Delete
+                {pageRows.map((row) => {
+                  const preview = cleanPreview(row.preview) || row.error || "No preview text";
+                  const origin = sourceLabel(row.source);
+                  return (
+                    <li key={row.id} className={cn("group border-b border-rule", stored?.id === row.id && "bg-accent/50")}>
+                      <button type="button" onClick={() => void openStored(row.id)} className="w-full px-4 py-3 text-left">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-[13px] font-medium" title={row.filePath}>
+                            {fileNameFromPath(row.filePath)}
+                          </span>
+                          {row.duplicateOf ? <span className="shrink-0 text-[11px] text-muted-foreground">Already in library</span> : null}
+                        </span>
+                        <span className="mt-1 block line-clamp-2 text-[12px] text-muted-foreground">{preview}</span>
+                        <span className="mt-1 block text-[11px] text-muted-foreground">
+                          {row.status === "failed" ? "Failed" : "Ready"}
+                          {row.pages != null ? ` · ${row.pages} ${row.pages === 1 ? "page" : "pages"}` : ""}
+                          {formatWhen(row.createdAt) ? ` · ${formatWhen(row.createdAt)}` : ""}
+                          {origin ? ` · ${origin}` : ""}
+                        </span>
                       </button>
-                    </div>
-                  </li>
-                ))}
+                      <div className="px-4 pb-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                        <button type="button" onClick={() => void removeOne(row.id)} className="text-[11px] text-muted-foreground hover:text-destructive">
+                          Delete
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -219,17 +234,19 @@ export function ParseDashboard() {
         </aside>
 
         <DocumentReader
-          title={stored?.filePath ?? "Library"}
-          statusLabel={stored?.status === "failed" ? "Failed" : "Stored parse"}
+          title={stored?.filePath ?? "No document selected"}
+          statusLabel=""
           error={stored?.error ?? null}
           result={result}
           elapsedMs={stored?.elapsedMs ?? null}
           pages={stored?.pages ?? null}
-          busyHint="Select a stored document to read it."
+          busyHint="Choose a document from the list to read it."
           page={page}
           onPageChange={setPage}
+          onOpenDocument={(id) => void openStored(id)}
+          detail={stored}
         />
-        <InsightsPanel result={result} elapsedMs={stored?.elapsedMs ?? null} pages={stored?.pages ?? null} onJumpPage={setPage} />
+        <InsightsPanel result={result} elapsedMs={stored?.elapsedMs ?? null} pages={stored?.pages ?? null} onJumpPage={setPage} detail={stored} />
       </div>
     </div>
   );

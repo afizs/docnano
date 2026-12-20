@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from docnano.insights import document_insights
+from docnano.tables import extract_tables
 
 
 def _page_count(result: object) -> int:
@@ -114,7 +115,10 @@ def serialize_result(result: object, output_format: str = "markdown") -> dict[st
         text = str(result)
     pages = _page_count(result)
     outline = _outline(result)
+    tables = extract_tables(result, text)
     insights = document_insights(text, pages)
+    if tables:
+        insights["tables"] = max(int(insights.get("tables") or 0), len(tables))
     if not outline and insights["outline"]:
         outline = [{"level": item["level"], "title": item["title"], "page": None} for item in insights["outline"]]
     payload: dict[str, Any] = {
@@ -124,6 +128,7 @@ def serialize_result(result: object, output_format: str = "markdown") -> dict[st
         "page_texts": _pages(result, output_format),
         "outline": outline,
         "insights": insights,
+        "tables": tables,
         "meta": _meta(result),
         "images": _images(result),
         "page_errors": [

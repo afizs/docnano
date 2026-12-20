@@ -58,6 +58,18 @@ export type DocumentMeta = {
   encrypted?: boolean;
 };
 
+export type ExtractedTable = {
+  id: string;
+  page: number | null;
+  kind: string;
+  headers: string[];
+  rows: string[][];
+  rowCount: number;
+  colCount: number;
+};
+
+export type PreviewKind = "pdf" | "image" | "file";
+
 export type ParseResult = {
   text: string;
   format: OutputFormat;
@@ -68,6 +80,11 @@ export type ParseResult = {
   outline: OutlineItem[];
   insights: DocumentInsights | null;
   meta: DocumentMeta | null;
+  tables: ExtractedTable[];
+  duplicateOf: number | null;
+  hasOriginal: boolean;
+  originalUrl: string | null;
+  previewKind: PreviewKind | null;
 };
 
 export type StoredDocument = {
@@ -85,6 +102,9 @@ export type StoredDocument = {
   tableCount: number | null;
   preview: string | null;
   snippet?: string | null;
+  duplicateOf: number | null;
+  hasOriginal: boolean;
+  source: string | null;
 };
 
 export type StoredDocumentDetail = StoredDocument & {
@@ -95,6 +115,9 @@ export type StoredDocumentDetail = StoredDocument & {
   outline: OutlineItem[];
   pageTexts: PageText[];
   meta: DocumentMeta | null;
+  tables: ExtractedTable[];
+  originalUrl: string | null;
+  previewKind: PreviewKind | null;
 };
 
 export type SampleDocument = {
@@ -114,6 +137,25 @@ export type LibraryStats = {
   words: number;
   elapsedMs: number;
   averageMs: number;
+  duplicates: number;
+};
+
+export type InboxRecent = {
+  path: string;
+  sizeBytes: number | null;
+  documentId: number | null;
+  status: string;
+  updatedAt: string;
+};
+
+export type InboxStatus = {
+  inbox: string | null;
+  watching: string[];
+  folders: string[];
+  pending: number;
+  parsed: number;
+  error: string | null;
+  recent: InboxRecent[];
 };
 
 export function formatDuration(ms: number): string {
@@ -124,6 +166,59 @@ export function formatDuration(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   const rest = seconds - minutes * 60;
   return `${minutes}m ${rest.toFixed(0)}s`;
+}
+
+export function fileNameFromPath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return "Untitled";
+  const parts = trimmed.split(/[/\\]/);
+  return parts[parts.length - 1] || trimmed;
+}
+
+export function cleanPreview(text: string | null | undefined): string {
+  return (text ?? "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/<\/?[^>]+>/g, " ")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/#{1,6}\s+/g, "")
+    .replace(/[*_>~#]/g, "")
+    .replace(/\|/g, " ")
+    .replace(/-{3,}/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const delta = Date.now() - date.getTime();
+  if (delta < 60_000) return "Just now";
+  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)} min ago`;
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)} hr ago`;
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+export function sourceLabel(source: string | null | undefined): string | null {
+  if (source === "sample") return "Sample";
+  if (source === "inbox") return "Inbox";
+  if (source === "watch") return "Watched folder";
+  return null;
+}
+
+export function inboxItemLabel(status: string): string {
+  if (status === "duplicate") return "Already in library";
+  if (status === "done") return "Parsed";
+  if (status === "failed") return "Failed";
+  if (status === "pending" || status === "waiting") return "Waiting";
+  return status;
 }
 
 export const acceptedExtensions = [".pdf", ".png", ".jpg", ".jpeg", ".docx", ".pptx", ".xlsx"] as const;
@@ -481,6 +576,55 @@ function asPages(value: unknown): PageText[] {
     .filter((item) => item != null) as PageText[];
 }
 
+function asPreviewKind(value: unknown): PreviewKind | null {
+  return value === "pdf" || value === "image" || value === "file" ? value : null;
+}
+
+function asTables(value: unknown): ExtractedTable[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item, index) => {
+      if (!item || typeof item !== "object") return null;
+      const row = item as Record<string, unknown>;
+      const headers = Array.isArray(row.headers) ? row.headers.map((cell) => String(cell ?? "")) : [];
+      const rows = Array.isArray(row.rows)
+        ? row.rows
+            .filter((entry): entry is unknown[] => Array.isArray(entry))
+            .map((entry) => entry.map((cell) => String(cell ?? "")))
+        : [];
+      if (headers.length === 0 && rows.length === 0) return null;
+      const page = Number(row.page);
+      return {
+        id: typeof row.id === "string" ? row.id : `table-${index + 1}`,
+        page: Number.isFinite(page) && page > 0 ? page : null,
+        kind: typeof row.kind === "string" ? row.kind : "table",
+        headers,
+        rows,
+        rowCount: Number(row.row_count) || rows.length,
+        colCount: Number(row.col_count) || headers.length,
+      };
+    })
+    .filter((item): item is ExtractedTable => item != null);
+}
+
+function asDuplicate(value: unknown): number | null {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+export function originalUrlFor(id: number | undefined, explicit?: string | null): string | null {
+  if (explicit) return explicit;
+  return id ? `/api/documents/${id}/original` : null;
+}
+
+export function previewKindFromName(name: string | null | undefined, fallback?: PreviewKind | null): PreviewKind | null {
+  if (fallback) return fallback;
+  const suffix = fileExtension(name ?? "");
+  if (suffix === ".pdf") return "pdf";
+  if (suffix === ".png" || suffix === ".jpg" || suffix === ".jpeg") return "image";
+  return suffix ? "file" : null;
+}
+
 function asMeta(value: unknown): DocumentMeta | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
@@ -499,16 +643,22 @@ function parseResultFromPayload(payload: unknown, format: OutputFormat): ParseRe
   if (typeof data.text !== "string") throw new Error("The server returned an unexpected response.");
   const pages = Number(data.pages);
   const id = Number(data.id);
+  const documentId = Number.isInteger(id) && id > 0 ? id : undefined;
   return {
     text: data.text,
     format,
     elapsedMs: Number(data.elapsed_ms) || 0,
     pages: Number.isFinite(pages) && pages > 0 ? pages : 0,
-    id: Number.isInteger(id) && id > 0 ? id : undefined,
+    id: documentId,
     pageTexts: asPages(data.page_texts),
     outline: asOutline(data.outline),
     insights: asInsights(data.insights),
     meta: asMeta(data.meta),
+    tables: asTables(data.tables),
+    duplicateOf: asDuplicate(data.duplicate_of),
+    hasOriginal: data.has_original === true,
+    originalUrl: originalUrlFor(documentId, typeof data.original_url === "string" ? data.original_url : null),
+    previewKind: asPreviewKind(data.preview_kind),
   };
 }
 
@@ -646,6 +796,9 @@ function storedSummary(value: unknown): StoredDocument | null {
     tableCount: asNumber(row.table_count),
     preview: typeof row.preview === "string" ? row.preview : null,
     snippet: typeof row.snippet === "string" ? row.snippet : null,
+    duplicateOf: asDuplicate(row.duplicate_of),
+    hasOriginal: row.has_original === true,
+    source: typeof row.source === "string" ? row.source : null,
   };
 }
 
@@ -666,6 +819,11 @@ export function storedAsResult(document: StoredDocumentDetail): ParseResult {
     outline: document.outline,
     insights: document.insights,
     meta: document.meta,
+    tables: document.tables,
+    duplicateOf: document.duplicateOf,
+    hasOriginal: document.hasOriginal,
+    originalUrl: originalUrlFor(document.id, document.originalUrl),
+    previewKind: previewKindFromName(document.filePath, document.previewKind),
   };
 }
 
@@ -699,6 +857,9 @@ export async function fetchDocument(id: number): Promise<StoredDocumentDetail> {
     outline: asOutline(row.outline),
     pageTexts: asPages(row.page_texts),
     meta: asMeta(row.meta),
+    tables: asTables(row.tables),
+    originalUrl: originalUrlFor(summary.id, typeof row.original_url === "string" ? row.original_url : null),
+    previewKind: previewKindFromName(summary.filePath, asPreviewKind(row.preview_kind)),
   };
 }
 
@@ -728,7 +889,87 @@ export async function fetchLibraryStats(): Promise<LibraryStats> {
     words: Number(row.words) || 0,
     elapsedMs: Number(row.elapsed_ms) || 0,
     averageMs: Number(row.average_ms) || 0,
+    duplicates: Number(row.duplicates) || 0,
   };
+}
+
+function asInboxStatus(payload: unknown): InboxStatus {
+  const row = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const recent = Array.isArray(row.recent)
+    ? row.recent
+        .map((item) => {
+          if (!item || typeof item !== "object") return null;
+          const entry = item as Record<string, unknown>;
+          if (typeof entry.path !== "string") return null;
+          return {
+            path: entry.path,
+            sizeBytes: asNumber(entry.size_bytes),
+            documentId: asDuplicate(entry.document_id),
+            status: typeof entry.status === "string" ? entry.status : "done",
+            updatedAt: typeof entry.updated_at === "string" ? entry.updated_at : "",
+          };
+        })
+        .filter((item): item is InboxRecent => item != null)
+    : [];
+  return {
+    inbox: typeof row.inbox === "string" ? row.inbox : null,
+    watching: Array.isArray(row.watching) ? row.watching.filter((item): item is string => typeof item === "string") : [],
+    folders: Array.isArray(row.folders) ? row.folders.filter((item): item is string => typeof item === "string") : [],
+    pending: Number(row.pending) || 0,
+    parsed: Number(row.parsed) || 0,
+    error: typeof row.error === "string" ? row.error : null,
+    recent,
+  };
+}
+
+export async function fetchInboxStatus(): Promise<InboxStatus> {
+  const response = await fetch("/api/inbox");
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error("Could not load the drop-in inbox.");
+  return asInboxStatus(payload);
+}
+
+export async function scanInbox(): Promise<InboxStatus> {
+  const response = await fetch("/api/inbox/scan", { method: "POST" });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error
+        : "Could not scan the inbox.";
+    throw new Error(message);
+  }
+  return asInboxStatus(payload);
+}
+
+export async function addWatchFolder(path: string): Promise<string[]> {
+  const response = await fetch("/api/watch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error
+        : "Could not watch that folder.";
+    throw new Error(message);
+  }
+  const folders = payload && typeof payload === "object" ? (payload as { folders?: unknown }).folders : null;
+  return Array.isArray(folders) ? folders.filter((item): item is string => typeof item === "string") : [];
+}
+
+export async function removeWatchFolder(path: string): Promise<string[]> {
+  const response = await fetch("/api/watch", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error("Could not stop watching that folder.");
+  const folders = payload && typeof payload === "object" ? (payload as { folders?: unknown }).folders : null;
+  return Array.isArray(folders) ? folders.filter((item): item is string => typeof item === "string") : [];
 }
 
 /** Removes every stored parse. */

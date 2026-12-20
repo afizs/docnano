@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from docnano.insights import document_insights
+from docnano.tables import tables_from_markdown
 
 _lock = threading.Lock()
 
@@ -37,10 +39,25 @@ CREATE TABLE IF NOT EXISTS documents (
     insights_json TEXT,
     outline_json TEXT,
     pages_json TEXT,
-    meta_json TEXT
+    meta_json TEXT,
+    tables_json TEXT,
+    content_sha256 TEXT,
+    text_sha256 TEXT,
+    duplicate_of INTEGER,
+    original_suffix TEXT,
+    source TEXT
 );
 CREATE INDEX IF NOT EXISTS documents_created_at ON documents (created_at DESC, id DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(file_path, body);
+CREATE TABLE IF NOT EXISTS inbox_seen (
+    path TEXT PRIMARY KEY,
+    size_bytes INTEGER,
+    mtime REAL,
+    content_sha256 TEXT,
+    document_id INTEGER,
+    status TEXT,
+    updated_at TEXT
+);
 """
 
 _EXTRA_COLUMNS = {
@@ -53,6 +70,12 @@ _EXTRA_COLUMNS = {
     "outline_json": "TEXT",
     "pages_json": "TEXT",
     "meta_json": "TEXT",
+    "tables_json": "TEXT",
+    "content_sha256": "TEXT",
+    "text_sha256": "TEXT",
+    "duplicate_of": "INTEGER",
+    "original_suffix": "TEXT",
+    "source": "TEXT",
 }
 
 
@@ -83,6 +106,8 @@ def _migrate(connection: sqlite3.Connection) -> None:
     for name, ddl in _EXTRA_COLUMNS.items():
         if name not in existing:
             connection.execute(f"ALTER TABLE documents ADD COLUMN {name} {ddl}")
+    connection.execute("CREATE INDEX IF NOT EXISTS documents_content_sha256 ON documents (content_sha256)")
+    connection.execute("CREATE INDEX IF NOT EXISTS documents_text_sha256 ON documents (text_sha256)")
     connection.execute(
         """
         INSERT INTO documents_fts(rowid, file_path, body)
@@ -116,6 +141,31 @@ def _migrate(connection: sqlite3.Connection) -> None:
                 row["id"],
             ),
         )
+    missing_tables = connection.execute(
+        """
+        SELECT id, COALESCE(markdown, text, json_text, '') AS body
+        FROM documents
+        WHERE status = 'done' AND tables_json IS NULL
+        """
+    ).fetchall()
+    for row in missing_tables:
+        tables = tables_from_markdown(row["body"])
+        connection.execute(
+            "UPDATE documents SET tables_json = ?, table_count = COALESCE(table_count, ?) WHERE id = ?",
+            (_json(tables), len(tables), row["id"]),
+        )
+    missing_hashes = connection.execute(
+        """
+        SELECT id, COALESCE(markdown, text, json_text, '') AS body
+        FROM documents
+        WHERE status = 'done' AND text_sha256 IS NULL
+        """
+    ).fetchall()
+    for row in missing_hashes:
+        digest = _text_digest(row["body"])
+        if digest:
+            connection.execute("UPDATE documents SET text_sha256 = ? WHERE id = ?", (digest, row["id"]))
+    _mark_text_duplicates(connection)
 
 
 def init_db() -> None:
@@ -144,6 +194,137 @@ def _json(value: Any) -> str | None:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _text_digest(text: str | None) -> str | None:
+    if not text:
+        return None
+    normalized = " ".join(text.split())
+    if not normalized:
+        return None
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _find_duplicate_locked(
+    connection: sqlite3.Connection,
+    content_sha256: str | None,
+    text_sha256: str | None,
+) -> int | None:
+    if content_sha256:
+        row = connection.execute(
+            """
+            SELECT id FROM documents
+            WHERE status = 'done' AND content_sha256 = ?
+            ORDER BY id ASC LIMIT 1
+            """,
+            (content_sha256,),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+    if text_sha256:
+        row = connection.execute(
+            """
+            SELECT id FROM documents
+            WHERE status = 'done' AND text_sha256 = ?
+            ORDER BY id ASC LIMIT 1
+            """,
+            (text_sha256,),
+        ).fetchone()
+        if row:
+            return int(row["id"])
+    return None
+
+
+def find_duplicate(content_sha256: str | None = None, text_sha256: str | None = None) -> int | None:
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            return _find_duplicate_locked(connection, content_sha256, text_sha256)
+        finally:
+            connection.close()
+
+
+def remember_inbox_file(
+    path: str,
+    *,
+    size_bytes: int | None,
+    mtime: float | None,
+    content_sha256: str | None,
+    document_id: int | None,
+    status: str,
+) -> None:
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            connection.execute(
+                """
+                INSERT INTO inbox_seen(path, size_bytes, mtime, content_sha256, document_id, status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    size_bytes = excluded.size_bytes,
+                    mtime = excluded.mtime,
+                    content_sha256 = excluded.content_sha256,
+                    document_id = excluded.document_id,
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                """,
+                (path, size_bytes, mtime, content_sha256, document_id, status, datetime.now(timezone.utc).isoformat()),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+
+def inbox_seen(path: str) -> dict[str, Any] | None:
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            row = connection.execute("SELECT * FROM inbox_seen WHERE path = ?", (path,)).fetchone()
+        finally:
+            connection.close()
+    if row is None:
+        return None
+    return {key: row[key] for key in row.keys()}
+
+
+def recent_inbox(limit: int = 12) -> list[dict[str, Any]]:
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            rows = connection.execute(
+                """
+                SELECT path, size_bytes, document_id, status, updated_at
+                FROM inbox_seen
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        finally:
+            connection.close()
+    return [{key: row[key] for key in row.keys()} for row in rows]
+
+
+def _mark_text_duplicates(connection: sqlite3.Connection) -> None:
+    rows = connection.execute(
+        """
+        SELECT id, text_sha256
+        FROM documents
+        WHERE status = 'done' AND text_sha256 IS NOT NULL AND duplicate_of IS NULL
+        ORDER BY id ASC
+        """
+    ).fetchall()
+    first_seen: dict[str, int] = {}
+    for row in rows:
+        digest = row["text_sha256"]
+        if digest in first_seen:
+            connection.execute("UPDATE documents SET duplicate_of = ? WHERE id = ?", (first_seen[digest], row["id"]))
+        else:
+            first_seen[digest] = int(row["id"])
+
+
 def _loads(value: Any) -> Any:
     if not value:
         return None
@@ -167,22 +348,30 @@ def save_document(
     outline: list[dict[str, Any]] | None = None,
     page_texts: list[dict[str, Any]] | None = None,
     meta: dict[str, Any] | None = None,
+    tables: list[dict[str, Any]] | None = None,
+    content_sha256: str | None = None,
+    original_suffix: str | None = None,
+    source: str | None = None,
 ) -> int:
     markdown, text, json_text = _body_for(output_format, body, status)
     created_at = datetime.now(timezone.utc).isoformat()
     insights = insights or {}
+    digest = _text_digest(body) if status == "done" else None
     with _lock:
         connection = _connect()
         try:
             _migrate(connection)
+            duplicate_of = _find_duplicate_locked(connection, content_sha256, digest)
             cursor = connection.execute(
                 """
                 INSERT INTO documents (
                     file_path, elapsed_ms, pages, markdown, text, json_text,
                     format, status, error, size_bytes, created_at,
                     word_count, char_count, heading_count, table_count, preview,
-                    insights_json, outline_json, pages_json, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    insights_json, outline_json, pages_json, meta_json,
+                    tables_json, content_sha256, text_sha256, duplicate_of,
+                    original_suffix, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     file_path,
@@ -205,6 +394,12 @@ def save_document(
                     _json(outline),
                     _json(page_texts),
                     _json(meta),
+                    _json(tables),
+                    content_sha256,
+                    digest,
+                    duplicate_of,
+                    original_suffix,
+                    source,
                 ),
             )
             document_id = int(cursor.lastrowid)
@@ -238,6 +433,10 @@ def _summary(row: sqlite3.Row) -> dict[str, Any]:
         "heading_count": _row_value(row, "heading_count"),
         "table_count": _row_value(row, "table_count"),
         "preview": _row_value(row, "preview"),
+        "duplicate_of": _row_value(row, "duplicate_of"),
+        "content_sha256": _row_value(row, "content_sha256"),
+        "has_original": bool(_row_value(row, "original_suffix")),
+        "source": _row_value(row, "source"),
     }
 
 
@@ -249,7 +448,8 @@ def list_documents() -> list[dict[str, Any]]:
             rows = connection.execute(
                 """
                 SELECT id, file_path, elapsed_ms, pages, format, status, error, size_bytes, created_at,
-                       word_count, char_count, heading_count, table_count, preview
+                       word_count, char_count, heading_count, table_count, preview,
+                       duplicate_of, content_sha256, original_suffix, source
                 FROM documents
                 ORDER BY created_at DESC, id DESC
                 """
@@ -277,6 +477,7 @@ def get_document(document_id: int) -> dict[str, Any] | None:
     payload["outline"] = _loads(_row_value(row, "outline_json"))
     payload["page_texts"] = _loads(_row_value(row, "pages_json"))
     payload["meta"] = _loads(_row_value(row, "meta_json"))
+    payload["tables"] = _loads(_row_value(row, "tables_json")) or []
     return payload
 
 
@@ -287,10 +488,16 @@ def delete_document(document_id: int) -> bool:
             _migrate(connection)
             cursor = connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
             connection.execute("DELETE FROM documents_fts WHERE rowid = ?", (document_id,))
+            connection.execute("UPDATE documents SET duplicate_of = NULL WHERE duplicate_of = ?", (document_id,))
             connection.commit()
-            return cursor.rowcount > 0
+            removed = cursor.rowcount > 0
         finally:
             connection.close()
+    if removed:
+        from docnano.files import delete_original
+
+        delete_original(document_id)
+    return removed
 
 
 def clear_documents() -> int:
@@ -301,9 +508,13 @@ def clear_documents() -> int:
             cursor = connection.execute("DELETE FROM documents")
             connection.execute("DELETE FROM documents_fts")
             connection.commit()
-            return int(cursor.rowcount)
+            removed = int(cursor.rowcount)
         finally:
             connection.close()
+    from docnano.files import clear_originals
+
+    clear_originals()
+    return removed
 
 
 def _fts_query(raw: str) -> str | None:
@@ -325,6 +536,7 @@ def search_documents(query: str, limit: int = 40) -> list[dict[str, Any]]:
                 """
                 SELECT d.id, d.file_path, d.elapsed_ms, d.pages, d.format, d.status, d.error, d.size_bytes,
                        d.created_at, d.word_count, d.char_count, d.heading_count, d.table_count, d.preview,
+                       d.duplicate_of, d.content_sha256, d.original_suffix, d.source,
                        snippet(documents_fts, 1, '«', '»', '…', 18) AS snippet
                 FROM documents_fts
                 JOIN documents d ON d.id = documents_fts.rowid
@@ -357,7 +569,8 @@ def library_stats() -> dict[str, Any]:
                     SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
                     COALESCE(SUM(CASE WHEN status = 'done' THEN pages ELSE 0 END), 0) AS pages,
                     COALESCE(SUM(CASE WHEN status = 'done' THEN word_count ELSE 0 END), 0) AS words,
-                    COALESCE(SUM(CASE WHEN status = 'done' THEN elapsed_ms ELSE 0 END), 0) AS elapsed_ms
+                    COALESCE(SUM(CASE WHEN status = 'done' THEN elapsed_ms ELSE 0 END), 0) AS elapsed_ms,
+                    SUM(CASE WHEN duplicate_of IS NOT NULL THEN 1 ELSE 0 END) AS duplicates
                 FROM documents
                 """
             ).fetchone()
@@ -373,6 +586,7 @@ def library_stats() -> dict[str, Any]:
         "words": int(row["words"] or 0),
         "elapsed_ms": elapsed,
         "average_ms": round(elapsed / done) if done else 0,
+        "duplicates": int(row["duplicates"] or 0),
     }
 
 
