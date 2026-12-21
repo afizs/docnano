@@ -1,12 +1,27 @@
+"use client";
+
 import Link from "next/link";
-import { BarChart3, BookOpen, FileCode, LayoutDashboard } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { BookOpen, Command, FileSearch, FolderOpen, Gauge, LayoutDashboard, ScanSearch } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { cn } from "@/lib/utils";
 
-type SiteHeaderProps = {
-  lang?: string;
-};
+const links = [
+  { href: "/", label: "Home", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Dashboard", icon: Gauge },
+  { href: "/parser", label: "Workbench", icon: ScanSearch },
+  { href: "/library", label: "Library", icon: FolderOpen },
+  { href: "/search", label: "Search", icon: FileSearch },
+  { href: "/docs", label: "Docs", icon: BookOpen },
+];
 
-export async function SiteHeader({ lang: _lang }: SiteHeaderProps) {
+function normalize(path: string): string {
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+export function SiteHeader({ lang: _lang }: { lang?: string }) {
+  const pathname = normalize(usePathname() ?? "/");
+
   return (
     <>
       <a
@@ -15,32 +30,40 @@ export async function SiteHeader({ lang: _lang }: SiteHeaderProps) {
       >
         Skip to main content
       </a>
-      <header className="sticky top-0 z-40 border-b border-rule bg-background/85 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 md:px-6">
+      <header className="sticky top-0 z-40 border-b border-rule bg-background/80 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 md:px-5">
           <Link href="/" className="flex items-center gap-2.5" aria-label="DocNano home">
-            <span className="flex size-7 items-center justify-center rounded-md bg-foreground font-mono text-[11px] font-medium text-background shadow-sm">
-              dn
-            </span>
+            <span className="flex size-7 items-center justify-center rounded-lg bg-foreground font-mono text-[11px] font-medium text-background">dn</span>
             <span className="text-[15px] font-semibold tracking-tight">DocNano</span>
-            <span className="hidden rounded-sm border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
-              0.1.0
-            </span>
+            <span className="hidden rounded-md border border-rule px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">0.3.0</span>
           </Link>
-          <div className="flex items-center gap-3 md:gap-5">
-            <nav aria-label="Main navigation" className="flex items-center gap-3 text-[13px] md:gap-6">
-              <Link href="/" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <LayoutDashboard className="size-3.5" /> <span className="hidden sm:inline">Overview</span>
-              </Link>
-              <Link href="/parser" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <FileCode className="size-3.5" /> <span className="hidden sm:inline">Parser</span>
-              </Link>
-              <Link href="/dashboard" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <BarChart3 className="size-3.5" /> <span className="hidden sm:inline">Dashboard</span>
-              </Link>
-              <Link href="/docs" className="flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground">
-                <BookOpen className="size-3.5" /> <span className="hidden sm:inline">Documentation</span>
-              </Link>
-            </nav>
+          <nav aria-label="Main navigation" className="flex items-center gap-1 overflow-x-auto text-[13px]">
+            {links.map((item) => {
+              const active = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors",
+                    active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3.5" />
+                  <span className="hidden md:inline">{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("docnano:command"))}
+              className="hidden items-center gap-1.5 rounded-lg border border-rule px-2 py-1.5 font-mono text-[11px] text-muted-foreground hover:bg-secondary sm:inline-flex"
+            >
+              <Command className="size-3" /> K
+            </button>
             <ThemeToggle />
           </div>
         </div>

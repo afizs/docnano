@@ -6,7 +6,7 @@ import { fontVariables } from "@/lib/fonts";
 import { fallbackLng, getLanguageDirection } from "@/i18n/util";
 
 export const metadata: Metadata = {
-  title: "DocNano - Fast & Local Document Parser",
+  title: "DocNano - Local document intelligence",
   description:
     "Parse PDFs, images and Office files into Markdown, JSON or plain text with layout and table recovery. Runs locally on the CPU with LiteParse and OCRia-nano-1.5.",
   icons: { icon: "/favicon.ico" },

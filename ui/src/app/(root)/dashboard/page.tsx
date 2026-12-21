@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import { ParseDashboard } from "@/components/docnano/parse-dashboard";
+import { OverviewDashboard } from "@/components/docnano/overview-dashboard";
 
 export const metadata: Metadata = {
   title: "DocNano - Dashboard",
-  description: "Review stored DocNano parses, including pages, time taken, and the saved output.",
+  description: "See library totals, recent parses, and document details.",
 };
 
 export default function DashboardPage() {
-  return <ParseDashboard />;
+  return <OverviewDashboard />;
 }

@@ -8,7 +8,7 @@ export const docsNav: DocsNavItem[] = [
   {
     path: "/docs#overview",
     label: "Overview",
-    description: "What DocNano is and how it runs on your CPU.",
+    description: "What DocNano is and how the workbench runs on your CPU.",
   },
   {
     path: "/docs#installation",
@@ -17,8 +17,8 @@ export const docsNav: DocsNavItem[] = [
   },
   {
     path: "/docs#web-ui",
-    label: "Web UI",
-    description: "Run the local web application and HTTP parse API.",
+    label: "Workbench",
+    description: "Workbench, library, search, and the local HTTP API.",
   },
   {
     path: "/docs#python-api",

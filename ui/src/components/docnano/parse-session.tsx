@@ -2,14 +2,18 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  defaultParseOptions,
   fetchParseCapacity,
   groupJobs,
   jobsFromCollected,
   parseFile,
+  parseSample,
   type CollectedFile,
   type FolderGroup,
   type ParseJob,
   type ParseOptions,
+  type ParseResult,
+  type SampleDocument,
 } from "@/lib/docnano/parse-client";
 
 type ParseSessionValue = {
@@ -35,19 +39,30 @@ type ParseSessionValue = {
   addCollected: (collected: CollectedFile[]) => void;
   clearAll: () => void;
   run: () => Promise<void>;
+  retryFailed: () => Promise<void>;
+  parseBundledSample: (sample: SampleDocument) => Promise<void>;
   cancel: () => void;
 };
 
 const ParseSessionContext = createContext<ParseSessionValue | null>(null);
+const OPTIONS_KEY = "docnano.options";
+
+function readStoredOptions(): ParseOptions {
+  if (typeof window === "undefined") return defaultParseOptions;
+  try {
+    const raw = window.localStorage.getItem(OPTIONS_KEY);
+    if (!raw) return defaultParseOptions;
+    const parsed = JSON.parse(raw) as Partial<ParseOptions>;
+    return { ...defaultParseOptions, ...parsed };
+  } catch {
+    return defaultParseOptions;
+  }
+}
 
 export function ParseSessionProvider({ children }: { children: ReactNode }) {
   const [jobs, setJobs] = useState<ParseJob[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [options, setOptions] = useState<ParseOptions>({
-    format: "markdown",
-    extractBlocks: false,
-    extractImages: false,
-  });
+  const [options, setOptionsState] = useState<ParseOptions>(defaultParseOptions);
   const [batchSize, setBatchSize] = useState(1);
   const [maxBatchSize, setMaxBatchSize] = useState(1);
   const [runMs, setRunMs] = useState<number | null>(null);
@@ -67,6 +82,10 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
   const finished = jobs.filter((job) => job.status === "done" || job.status === "failed" || job.status === "skipped").length;
   const queuedCount = jobs.filter((job) => job.status === "queued").length;
   const activeBatchSize = Math.min(maxBatchSize, Math.max(1, batchSize));
+
+  useEffect(() => {
+    setOptionsState(readStoredOptions());
+  }, []);
 
   useEffect(() => {
     jobsRef.current = jobs;
@@ -97,6 +116,15 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [busy]);
 
+  function setOptions(next: ParseOptions) {
+    setOptionsState(next);
+    try {
+      window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore quota errors */
+    }
+  }
+
   function setClampedBatch(value: number) {
     setBatchSize(Math.min(maxBatchSize, Math.max(1, Math.round(value))));
   }
@@ -106,6 +134,11 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     const next = jobsFromCollected(collected, jobsRef.current);
     setJobs((current) => [...current, ...next.jobs]);
     setNotice(next.notice);
+    const first = next.jobs[0];
+    if (first) {
+      setOpenGroupId((current) => current ?? first.groupId);
+      setSelectedId((current) => current ?? first.id);
+    }
   }
 
   function focusJob(id: string) {
@@ -128,8 +161,7 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     setJobs((current) => current.map((job) => (job.id === id ? { ...job, ...patch } : job)));
   }
 
-  async function run() {
-    const pending = jobsRef.current.filter((job) => job.status === "queued" && job.file);
+  async function runPending(pending: ParseJob[]) {
     if (pending.length === 0 || busyRef.current) return;
     controller.current?.abort();
     const current = new AbortController();
@@ -140,12 +172,12 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     const runStarted = performance.now();
     runStartedAt.current = runStarted;
     setRunMs(0);
-    const options = optionsRef.current;
-    const batchSize = batchRef.current;
+    const currentOptions = optionsRef.current;
+    const size = batchRef.current;
     try {
-      for (let start = 0; start < pending.length; start += batchSize) {
+      for (let start = 0; start < pending.length; start += size) {
         if (current.signal.aborted) break;
-        const batch = pending.slice(start, start + batchSize);
+        const batch = pending.slice(start, start + size);
         const startedAt = performance.now();
         batch.forEach((job) =>
           patchJob(job.id, { status: "parsing", error: null, result: null, startedAt, elapsedMs: null, pages: null }),
@@ -156,7 +188,7 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
             try {
               const parsed = await parseFile(
                 job.file as File,
-                { ...options, batchSize: batch.length },
+                { ...currentOptions, batchSize: batch.length },
                 current.signal,
                 job.relativePath,
               );
@@ -196,6 +228,82 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  async function run() {
+    const pending = jobsRef.current.filter((job) => job.status === "queued" && job.file);
+    await runPending(pending);
+  }
+
+  async function retryFailed() {
+    if (busyRef.current) return;
+    const retryable = jobsRef.current.filter((job) => job.status === "failed" && job.file);
+    if (retryable.length === 0) return;
+    const queued = retryable.map((job) => ({ ...job, status: "queued" as const, error: null, result: null }));
+    setJobs((current) =>
+      current.map((job) =>
+        job.status === "failed" && job.file ? { ...job, status: "queued", error: null, result: null } : job,
+      ),
+    );
+    await runPending(queued);
+  }
+
+  async function parseBundledSample(sample: SampleDocument) {
+    if (busyRef.current) return;
+    controller.current?.abort();
+    const current = new AbortController();
+    controller.current = current;
+    const id = `sample:${sample.id}:${Date.now()}`;
+    const job: ParseJob = {
+      id,
+      relativePath: sample.file,
+      groupId: "__samples__",
+      groupName: "Samples",
+      size: sample.sizeBytes ?? 0,
+      file: null,
+      status: "parsing",
+      error: null,
+      result: null,
+      elapsedMs: null,
+      pages: null,
+      startedAt: performance.now(),
+    };
+    setJobs((existing) => [...existing.filter((item) => item.relativePath !== sample.file), job]);
+    setOpenGroupId("__samples__");
+    setSelectedId(id);
+    setBusy(true);
+    busyRef.current = true;
+    const started = performance.now();
+    try {
+      const parsed: ParseResult = await parseSample(sample.id, optionsRef.current, current.signal);
+      patchJob(id, {
+        status: "done",
+        result: parsed,
+        error: null,
+        elapsedMs: parsed.elapsedMs,
+        pages: parsed.pages,
+        startedAt: null,
+      });
+      setCompletedCount((count) => count + 1);
+      setNotice(`Parsed ${sample.title}.`);
+    } catch (caught) {
+      if (caught instanceof DOMException && caught.name === "AbortError") {
+        patchJob(id, { status: "queued", startedAt: null });
+      } else {
+        patchJob(id, {
+          status: "failed",
+          startedAt: null,
+          elapsedMs: Math.round(performance.now() - started),
+          error: caught instanceof Error ? caught.message : "The sample could not be parsed.",
+        });
+      }
+    } finally {
+      if (controller.current === current) {
+        setBusy(false);
+        busyRef.current = false;
+        setRunMs(Math.round(performance.now() - started));
+      }
+    }
+  }
+
   const value: ParseSessionValue = {
     jobs,
     groups,
@@ -219,6 +327,8 @@ export function ParseSessionProvider({ children }: { children: ReactNode }) {
     addCollected,
     clearAll,
     run,
+    retryFailed,
+    parseBundledSample,
     cancel: () => controller.current?.abort(),
   };
 

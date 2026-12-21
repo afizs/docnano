@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CommandPalette } from "@/components/command-palette";
 import { Providers } from "@/components/providers";
 import { SiteChrome } from "@/components/site-chrome";
 import { SiteFooter } from "@/components/site-footer";
@@ -12,6 +13,7 @@ export async function SiteLayout({ lang, children }: { lang: string; children: R
     <I18nProvider lang={lang} dictionary={dictionary}>
       <Providers>
         <SiteHeader lang={lang} />
+        <CommandPalette />
         <SiteChrome footer={<SiteFooter lang={lang} />}>{children}</SiteChrome>
       </Providers>
     </I18nProvider>

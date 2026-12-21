@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-DocNano is a small Python package for parsing documents (PDFs, images, Office files) into Markdown, JSON, or plain text. Everything runs locally on the CPU, with no external API calls. It is a thin wrapper around two components:
+DocNano is a local document intelligence workbench for parsing PDFs, images, and Office files into Markdown, JSON, or plain text. Version 0.3 adds side-by-side original preview, structured tables, a drop-in inbox with watch folders, and duplicate detection. Everything runs locally on the CPU, with no external API calls. It wraps two components:
 
 - [LiteParse](https://github.com/run-llama/liteparse) — the document parsing engine (layout and table recovery).
 - [OCRia-nano-1.5](https://huggingface.co/llamaindex/OCRia-nano-1.5) — the OCR model, loaded in LiteParse as the `ocria-nano` backend.
@@ -13,11 +13,11 @@ DocNano exposes the engine through three interfaces:
 |---|---|---|
 | Python API | `docnano.DocNano`, `docnano.parse_document` | Use from your own code |
 | Command line | `docnano` (`docnano.cli:main`) | Parse a file or a folder from the terminal |
-| Web UI | `docnano-ui` (`docnano.server:main`) + the `ui/` site's `/parser` and `/dashboard` pages | Add files or several folders, watch folder color and file progress, and review stored parses on the dashboard |
+| Web UI | `docnano-ui` (`docnano.server:main`) + `/parser`, `/dashboard`, `/library`, and `/search` | Parse in the workbench, read recovered documents, and search the local library |
 
-Claimed features (from the README): 100% local and private, learned layout and table recovery, and multilingual OCR (Latin, CJK, RTL, and other scripts).
+Claimed features: 100% local and private, learned layout and table recovery, multilingual OCR, and a local reading library.
 
-- **Version:** 0.1.0
+- **Version:** 0.3.0
 - **Author:** Afiz (afizshaik@in.ibm.com)
 - **Python:** `>=3.12` (`.python-version` and the `.venv` use 3.12)
 - **Package manager / build:** [`uv`](https://docs.astral.sh/uv/) with the `uv_build` backend
