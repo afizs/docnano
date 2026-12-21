@@ -1,8 +1,10 @@
 # DocNano
 
-A fast, local document intelligence workbench built with [LiteParse](https://github.com/run-llama/liteparse) and [OCRia-nano-1.5](https://huggingface.co/llamaindex/OCRia-nano-1.5).
+A fast, local document intelligence workbench built with [LiteParse](https://github.com/run-llama/liteparse) and [OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano-1.5).
 
 DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text on your CPU. Version 0.3 adds side-by-side original preview, structured table extraction, a drop-in inbox with watch folders, and duplicate detection across the local library.
+<img width="1174" height="626" alt="image" src="https://github.com/user-attachments/assets/0753b9aa-3b3c-4e64-8f5b-21e89bbbcaf1" />
+
 
 ## Features
 
