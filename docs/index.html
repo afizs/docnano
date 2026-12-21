@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DocNano — Local document parsing</title>
+    <meta
+      name="description"
+      content="DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text on your CPU. Local, private, and built with LiteParse and OCRia-nano."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#top">DocNano</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#quick-start">Quick start</a>
+        <a href="#tests">Tests</a>
+        <a href="https://github.com/afizs/docnano">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <p class="eyebrow">Version 0.3 · Local workbench</p>
+        <h1>Parse documents on your own machine.</h1>
+        <p class="lede">
+          A fast, local document intelligence workbench built with
+          <a href="https://github.com/run-llama/liteparse">LiteParse</a>
+          and
+          <a href="https://huggingface.co/llamaindex/OCRia-nano">OCRia-nano</a>.
+        </p>
+        <p class="lede">
+          DocNano parses PDFs, images, and Office files into Markdown, JSON, or
+          plain text on your CPU. Version 0.3 adds side-by-side original preview,
+          structured table extraction, a drop-in inbox with watch folders, and
+          duplicate detection across the local library.
+        </p>
+        <div class="actions">
+          <a class="button" href="#quick-start">Get started</a>
+          <a class="button ghost" href="https://github.com/afizs/docnano">View on GitHub</a>
+        </div>
+        <figure class="shot">
+          <img
+            src="https://github.com/user-attachments/assets/0753b9aa-3b3c-4e64-8f5b-21e89bbbcaf1"
+            alt="DocNano workbench preview"
+            width="1174"
+            height="626"
+          />
+        </figure>
+      </section>
+
+      <section id="features">
+        <h2>Features</h2>
+        <ul class="features">
+          <li>
+            <strong>100% local and private.</strong>
+            No API keys, no cloud uploads, no GPU required.
+          </li>
+          <li>
+            <strong>Workbench.</strong>
+            Drop files or folders, parse in micro-batches, then preview Markdown,
+            compare the original PDF, and inspect outline, words, headings, and
+            extracted tables.
+          </li>
+          <li>
+            <strong>Local library.</strong>
+            Finished parses and their original files are stored under
+            <code>~/.docnano</code>. Reopen, delete, or export them as a zip.
+            Duplicate parses are flagged against earlier matches.
+          </li>
+          <li>
+            <strong>Inbox and watch folders.</strong>
+            Copy files into <code>~/.docnano/inbox</code>, or watch another
+            folder. New documents are parsed locally and added to the library.
+          </li>
+          <li>
+            <strong>Search.</strong>
+            Find a phrase across recovered document text.
+          </li>
+          <li>
+            <strong>Samples.</strong>
+            Try the invoice, the Attention paper, or the NVIDIA 10-K from the
+            workbench.
+          </li>
+          <li>
+            <strong>CLI and Python API.</strong>
+            Parse a file or folder, request a JSON summary, and limit pages with
+            <code>--pages</code>.
+          </li>
+        </ul>
+      </section>
+
+      <section id="quick-start">
+        <h2>Quick start with <code>uv</code></h2>
+        <ol class="steps">
+          <li>
+            <h3>Install dependencies</h3>
+            <pre><code>uv sync</code></pre>
+          </li>
+          <li>
+            <h3>Web UI</h3>
+            <p>Build the site once, then start the local server. It binds to <code>127.0.0.1</code> only.</p>
+            <pre><code>(cd ui &amp;&amp; pnpm install &amp;&amp; pnpm build)
+uv run docnano-ui   # open http://127.0.0.1:8501/parser/</code></pre>
+          </li>
+          <li>
+            <h3>CLI</h3>
+            <pre><code>uv run docnano samples/attention_is_all_you_need.pdf
+uv run docnano samples/attention_is_all_you_need.pdf --summary</code></pre>
+          </li>
+        </ol>
+      </section>
+
+      <section id="tests">
+        <h2>Tests</h2>
+        <pre><code>uv sync --group dev
+uv run pytest</code></pre>
+      </section>
+    </main>
+
+    <footer>
+      <p>DocNano · Apache-2.0 · Runs locally on your CPU</p>
+      <p><a href="https://github.com/afizs/docnano">github.com/afizs/docnano</a></p>
+    </footer>
+  </body>
+</html>
