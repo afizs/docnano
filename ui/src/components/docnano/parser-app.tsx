@@ -7,6 +7,7 @@ import {
   jobsFromCollected,
   parseFile,
   type CollectedFile,
+  defaultParseOptions,
   type ParseJob,
   type ParseOptions,
 } from "@/lib/docnano/parse-client";
@@ -18,7 +19,7 @@ function firstSelectableId(jobs: ParseJob[]): string | null {
 export function ParserApp() {
   const [jobs, setJobs] = useState<ParseJob[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [options, setOptions] = useState<ParseOptions>({ format: "markdown", extractBlocks: false, extractImages: false });
+  const [options, setOptions] = useState<ParseOptions>(defaultParseOptions);
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
