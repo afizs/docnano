@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -24,6 +24,7 @@ from docnano import __version__
 from docnano.core import ALLOWED_SUFFIXES, DocNano, available_cpus, ensure_model, resolve_workers
 from docnano.files import content_hash, find_original, media_type_for, preview_kind, save_original
 from docnano.inbox import InboxWatcher, add_watch_folder, remove_watch_folder
+from docnano.mcp_server import close_mcp_server, create_mcp_server
 from docnano.serialize import serialize_result
 from docnano.store import (
     clear_documents,
@@ -216,6 +217,7 @@ def _store_payload(
     original: bytes | None = None,
     suffix: str = "",
     source: str = "upload",
+    target_pages: str | None = None,
 ) -> int | None:
     try:
         digest = content_hash(original) if original else None
@@ -236,6 +238,7 @@ def _store_payload(
             content_sha256=digest,
             original_suffix=suffix or None,
             source=source,
+            target_pages=target_pages,
         )
         if original and suffix:
             save_original(document_id, original, suffix)
@@ -341,6 +344,7 @@ async def parse(request: Request) -> JSONResponse:
         original=original_bytes,
         suffix=suffix,
         source="upload",
+        target_pages=target_pages,
     )
     stored = await run_in_threadpool(get_document, document_id) if document_id else None
     if stored:
@@ -538,6 +542,7 @@ async def parse_sample(request: Request) -> JSONResponse:
         original=path.read_bytes(),
         suffix=path.suffix.lower(),
         source="sample",
+        target_pages=target_pages,
     )
     stored = await run_in_threadpool(get_document, document_id) if document_id else None
     if stored:
@@ -593,10 +598,22 @@ def _inbox_parse(path: Path, source: str) -> dict:
     return payload
 
 
-def create_app(static_dir: Path | None = None, workers: int | str | None = "auto", watch: bool = True) -> Starlette:
+def create_app(
+    static_dir: Path | None = None,
+    workers: int | str | None = "auto",
+    watch: bool = True,
+    enable_mcp: bool = True,
+) -> Starlette:
     global _parse_slots, _worker_count, _watcher
     _worker_count = resolve_workers(workers)
     _parse_slots = threading.BoundedSemaphore(_worker_count)
+
+    mcp_server = create_mcp_server(workers=_worker_count) if enable_mcp else None
+    mcp_routes = (
+        mcp_server.streamable_http_app(streamable_http_path="/mcp").routes
+        if mcp_server is not None
+        else []
+    )
 
     @asynccontextmanager
     async def lifespan(_: Starlette):
@@ -605,11 +622,18 @@ def create_app(static_dir: Path | None = None, workers: int | str | None = "auto
         if watch:
             _watcher = InboxWatcher(_inbox_parse)
             _watcher.start()
-        yield
-        if _watcher is not None:
-            _watcher.stop()
-            _watcher = None
-        _close_parsers()
+        try:
+            async with AsyncExitStack() as stack:
+                if mcp_server is not None:
+                    await stack.enter_async_context(mcp_server.session_manager.run())
+                yield
+        finally:
+            if _watcher is not None:
+                _watcher.stop()
+                _watcher = None
+            if mcp_server is not None:
+                close_mcp_server(mcp_server)
+            _close_parsers()
 
     routes: list = [
         Route("/api/health", health),
@@ -630,6 +654,7 @@ def create_app(static_dir: Path | None = None, workers: int | str | None = "auto
         Route("/api/documents/{document_id:int}/original", document_original, methods=["GET"]),
         Route("/api/documents/{document_id:int}", remove_document, methods=["DELETE"]),
     ]
+    routes.extend(mcp_routes)
     directory = static_dir or DEFAULT_STATIC_DIR
     if directory.is_dir():
         routes.append(Mount("/", app=StaticFiles(directory=directory, html=True), name="ui"))
@@ -646,13 +671,26 @@ def main() -> None:
         default="auto",
         help="Files the server will parse in one micro-batch. 'auto' uses the CPU count. Use 1 for one file at a time (default: auto)",
     )
+    parser.add_argument(
+        "--no-mcp",
+        action="store_true",
+        help="Disable the embedded Streamable HTTP MCP endpoint at /mcp",
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     ensure_model()
     workers = resolve_workers(args.workers)
+    enable_mcp = not args.no_mcp
     print(f"DocNano {__version__} UI: http://{HOST}:{args.port}/")
+    if enable_mcp:
+        print(f"DocNano MCP: http://{HOST}:{args.port}/mcp")
     print(f"Micro-batch size: {workers} ({available_cpus()} CPUs)")
-    uvicorn.run(create_app(workers=workers), host=HOST, port=args.port, log_level="info")
+    uvicorn.run(
+        create_app(workers=workers, enable_mcp=enable_mcp),
+        host=HOST,
+        port=args.port,
+        log_level="info",
+    )
 
 
 if __name__ == "__main__":

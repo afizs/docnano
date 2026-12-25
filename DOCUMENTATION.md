@@ -269,5 +269,33 @@ uv sync                                          # install
 uv run docnano samples/sample_invoice.pdf        # CLI, Markdown to stdout
 uv run docnano file.pdf -f json -o out.json      # CLI, JSON to file
 uv run docnano samples -o parsed-samples         # CLI folder, one file per document
-(cd ui && pnpm build) && uv run docnano-ui       # web UI at http://127.0.0.1:8501/parser/
+(cd ui && pnpm build) && uv run docnano-ui       # web UI at http://127.0.0.1:8501/parser/ (MCP at /mcp)
+uv run docnano-mcp --root .                      # stdio MCP server
+```
+
+---
+
+## 11. MCP Server (`docnano-mcp`)
+
+DocNano ships a single-tool Model Context Protocol server (`src/docnano/mcp_server.py`) built on the official MCP Python SDK (`mcp>=2.4.0`, `MCPServer`).
+
+- **Tool:** `read_document(path, mode="content", pages=None, query=None, format="markdown", max_chars=24000, use_cache=True)`
+- **Cache-first:** Hashes the file (`content_sha256`) and checks `~/.docnano/docnano.sqlite` (`status = 'done'` and full-document parses where `target_pages` is empty) before calling LiteParse/`ocria-nano-1.5`. Fresh full parses are saved with `source="mcp"` without copying the original binary blob into `~/.docnano/files/`.
+- **Modes:** `content` (bounded text with `next_pages_hint` and `outline` on truncation), `overview` (outline, insights, metadata, table summaries), and `tables` (structured rows only).
+- **Transports:**
+  - `stdio` (default): `uv run docnano-mcp [--root DIR] [--max-file-mb N] [--timeout SECONDS] [--preload] [--read-only-cache]`
+  - Streamable HTTP (standalone): `uv run docnano-mcp --transport streamable-http --host 127.0.0.1 --port 8502`
+  - Embedded in `docnano-ui`: mounted at `http://127.0.0.1:8501/mcp` by default (opt out with `--no-mcp`).
+
+Example client configuration (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "docnano": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/docnano", "run", "docnano-mcp", "--root", "."]
+    }
+  }
+}
 ```

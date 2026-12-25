@@ -36,6 +36,18 @@ DocNano parses PDFs, images, and Office files into Markdown, JSON, or plain text
    uv run docnano samples/attention_is_all_you_need.pdf --summary
    ```
 
+4. **MCP Server (for AI coding agents & agent frameworks):**
+   DocNano exposes a single cache-first tool, `read_document`, over `stdio` and Streamable HTTP. It checks `~/.docnano/docnano.sqlite` by content SHA-256 first and only runs LiteParse + OCRia-nano on a cache miss.
+   ```bash
+   # stdio (default — Claude Code, Cursor, VS Code, Claude Desktop, etc.)
+   uv run docnano-mcp --root .
+
+   # standalone Streamable HTTP (http://127.0.0.1:8502/mcp)
+   uv run docnano-mcp --transport streamable-http --port 8502
+
+   # Also mounted automatically at http://127.0.0.1:8501/mcp when running docnano-ui (disable with --no-mcp)
+   ```
+
 ## Tests
 
 ```bash
