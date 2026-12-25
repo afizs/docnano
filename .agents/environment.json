@@ -1,0 +1,9 @@
+{
+  "install": "uv sync --group dev --frozen && (cd ui && CI=true pnpm install --frozen-lockfile && pnpm build) && uv run python -c \"from docnano.core import ensure_model; ensure_model()\"",
+  "terminals": [
+    {
+      "name": "docnano-ui",
+      "command": "uv run docnano-ui"
+    }
+  ]
+}
