@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS documents (
     text_sha256 TEXT,
     duplicate_of INTEGER,
     original_suffix TEXT,
-    source TEXT
+    source TEXT,
+    target_pages TEXT
 );
 CREATE INDEX IF NOT EXISTS documents_created_at ON documents (created_at DESC, id DESC);
 CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(file_path, body);
@@ -76,6 +77,7 @@ _EXTRA_COLUMNS = {
     "duplicate_of": "INTEGER",
     "original_suffix": "TEXT",
     "source": "TEXT",
+    "target_pages": "TEXT",
 }
 
 
@@ -352,6 +354,7 @@ def save_document(
     content_sha256: str | None = None,
     original_suffix: str | None = None,
     source: str | None = None,
+    target_pages: str | None = None,
 ) -> int:
     markdown, text, json_text = _body_for(output_format, body, status)
     created_at = datetime.now(timezone.utc).isoformat()
@@ -370,8 +373,8 @@ def save_document(
                     word_count, char_count, heading_count, table_count, preview,
                     insights_json, outline_json, pages_json, meta_json,
                     tables_json, content_sha256, text_sha256, duplicate_of,
-                    original_suffix, source
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    original_suffix, source, target_pages
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     file_path,
@@ -400,6 +403,7 @@ def save_document(
                     duplicate_of,
                     original_suffix,
                     source,
+                    target_pages or None,
                 ),
             )
             document_id = int(cursor.lastrowid)
@@ -459,6 +463,20 @@ def list_documents() -> list[dict[str, Any]]:
     return [_summary(row) for row in rows]
 
 
+def _hydrate_document(row: sqlite3.Row) -> dict[str, Any]:
+    payload = _summary(row)
+    payload["markdown"] = row["markdown"]
+    payload["text"] = row["text"]
+    payload["json_text"] = row["json_text"]
+    payload["insights"] = _loads(_row_value(row, "insights_json"))
+    payload["outline"] = _loads(_row_value(row, "outline_json"))
+    payload["page_texts"] = _loads(_row_value(row, "pages_json"))
+    payload["meta"] = _loads(_row_value(row, "meta_json"))
+    payload["tables"] = _loads(_row_value(row, "tables_json")) or []
+    payload["target_pages"] = _row_value(row, "target_pages")
+    return payload
+
+
 def get_document(document_id: int) -> dict[str, Any] | None:
     with _lock:
         connection = _connect()
@@ -469,16 +487,60 @@ def get_document(document_id: int) -> dict[str, Any] | None:
             connection.close()
     if row is None:
         return None
-    payload = _summary(row)
-    payload["markdown"] = row["markdown"]
-    payload["text"] = row["text"]
-    payload["json_text"] = row["json_text"]
-    payload["insights"] = _loads(_row_value(row, "insights_json"))
-    payload["outline"] = _loads(_row_value(row, "outline_json"))
-    payload["page_texts"] = _loads(_row_value(row, "pages_json"))
-    payload["meta"] = _loads(_row_value(row, "meta_json"))
-    payload["tables"] = _loads(_row_value(row, "tables_json")) or []
-    return payload
+    return _hydrate_document(row)
+
+
+def find_cached_document(content_sha256: str, output_format: str | None = None) -> dict[str, Any] | None:
+    """Return the latest full-document parse matching content_sha256 (and optional format)."""
+    if not content_sha256:
+        return None
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            row = connection.execute(
+                """
+                SELECT *
+                FROM documents
+                WHERE status = 'done'
+                  AND content_sha256 = ?
+                  AND (target_pages IS NULL OR target_pages = '')
+                  AND (? IS NULL OR format = ?)
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (content_sha256, output_format, output_format),
+            ).fetchone()
+        finally:
+            connection.close()
+    if row is None:
+        return None
+    return _hydrate_document(row)
+
+
+def find_cached_hashes(digests: list[str]) -> set[str]:
+    """Return the subset of SHA-256 digests that have a completed full-document parse in SQLite."""
+    unique = [d for d in dict.fromkeys(digests) if d]
+    if not unique:
+        return set()
+    placeholders = ",".join("?" for _ in unique)
+    with _lock:
+        connection = _connect()
+        try:
+            _migrate(connection)
+            rows = connection.execute(
+                f"""
+                SELECT DISTINCT content_sha256
+                FROM documents
+                WHERE status = 'done'
+                  AND (target_pages IS NULL OR target_pages = '')
+                  AND content_sha256 IN ({placeholders})
+                """,
+                unique,
+            ).fetchall()
+        finally:
+            connection.close()
+    return {str(row["content_sha256"]) for row in rows if row["content_sha256"]}
 
 
 def delete_document(document_id: int) -> bool:

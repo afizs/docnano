@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "liteparse>=2.23.3",
+    "mcp>=2.4.0",
     "python-multipart>=0.0.34",
     "starlette>=1.10.0",
     "uvicorn>=0.55.0",
@@ -17,6 +18,7 @@ dependencies = [
 [project.scripts]
 docnano = "docnano.cli:main"
 docnano-ui = "docnano.server:main"
+docnano-mcp = "docnano.mcp_server:main"
 
 [dependency-groups]
 dev = [

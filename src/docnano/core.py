@@ -68,6 +68,7 @@ class DocNano:
         extract_metadata: bool = True,
         keep_headers_footers: bool = False,
         target_pages: str | None = None,
+        parse_timeout: float | None = None,
         quiet: bool = True,
     ):
         if workers < 1:
@@ -82,6 +83,7 @@ class DocNano:
         self.extract_metadata = extract_metadata
         self.keep_headers_footers = keep_headers_footers
         self.target_pages = target_pages
+        self.parse_timeout = parse_timeout
         self.workers = workers
         options: dict[str, Any] = {
             "ocr_backend": "ocria-nano",
@@ -95,6 +97,10 @@ class DocNano:
         }
         if target_pages:
             options["target_pages"] = target_pages
+        if parse_timeout is not None:
+            options["parse_timeout"] = parse_timeout
+            if workers <= 1:
+                options["pool_size"] = 1
         # A micro-batch spends the CPUs across files. Each file keeps a share
         # of LiteParse's per-document workers, and at least one.
         if workers > 1:
